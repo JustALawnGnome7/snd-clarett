@@ -1350,6 +1350,14 @@ static int clarett_pcm_trigger(struct snd_pcm_substream *ss, int cmd)
 	}
 }
 
+/* STREAM_INFO's converter latency for one direction at this rate (frames). */
+static u16 clarett_conv_delay(struct clarett *c, bool play, unsigned int rate)
+{
+	unsigned int band = clarett_speed_band(rate);
+
+	return play ? c->lat_play[band] : c->lat_cap[band];
+}
+
 static snd_pcm_uframes_t clarett_pcm_pointer(struct snd_pcm_substream *ss)
 {
 	struct clarett *c = snd_pcm_substream_chip(ss);
@@ -1374,6 +1382,13 @@ static snd_pcm_uframes_t clarett_pcm_pointer(struct snd_pcm_substream *ss)
 		now = max(c->pcm_frames, c->cap_drained);
 	}
 	mutex_unlock(&c->pcm_lock);
+
+	/*
+	 * The converters' share, which no buffer position shows: a frame the
+	 * engine has read still has the DAC to pass, a frame it has written
+	 * left the ADC that long ago.
+	 */
+	ss->runtime->delay = clarett_conv_delay(c, play, ss->runtime->rate);
 
 	/*
 	 * Anchored ahead of the engine (START): nothing has played or been

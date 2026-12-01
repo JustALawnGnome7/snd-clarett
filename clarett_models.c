@@ -393,16 +393,45 @@ static int clarett_unit_tb_gen(struct pci_dev *pdev)
 }
 
 /*
- * STREAM_INFO{band}: the device's stream geometry at one speed band. Returns 0
- * with the pair filled in, -EIO if the device refused the read (status != 0, or
- * a reply too short to hold the pair), or the transport error. The reply is
- * copied out under mbox_lock, so another command (a meter read, say) cannot
- * overwrite it mid-parse. When not quiet, every failure logs the raw response.
+ * STREAM_INFO's converter latencies at one band into c->lat_play/lat_cap: a
+ * for playback and b for record, taken from the field order (unmeasured; a + b
+ * is the measured round trip). A reply too short to carry them, or a figure
+ * past CLARETT_MAX_CONV_FRAMES, leaves that band at 0 (none reported).
+ */
+static void clarett_stream_latency(struct clarett *c, u8 band, const u8 *r,
+				   u16 size, bool quiet)
+{
+	u32 a, b;
+
+	c->lat_play[band] = 0;
+	c->lat_cap[band] = 0;
+	if (size < 12)
+		return;
+	a = clarett_get_le32(r + 4);
+	b = clarett_get_le32(r + 8);
+	if (a > CLARETT_MAX_CONV_FRAMES || b > CLARETT_MAX_CONV_FRAMES) {
+		if (!quiet)
+			dev_warn(&c->pci->dev,
+				 "STREAM_INFO{%u}: converter latency %u/%u frames out of range; not reported\n",
+				 band, a, b);
+		return;
+	}
+	c->lat_play[band] = a;
+	c->lat_cap[band] = b;
+}
+
+/*
+ * STREAM_INFO{band}: the device's stream geometry at one speed band, and its
+ * converter latencies (clarett_stream_latency()). Returns 0 with the pair
+ * filled in, -EIO if the device refused the read (status != 0, or a reply too
+ * short to hold the pair), or the transport error. The reply is copied out
+ * under mbox_lock, so another command (a meter read, say) cannot overwrite it
+ * mid-parse. When not quiet, every failure logs the raw response.
  */
 static int clarett_stream_info(struct clarett *c, u8 band, u16 *playback,
 			       u16 *capture, bool quiet)
 {
-	u8 r[4];
+	u8 r[12];
 	u16 size;
 	u32 status;
 	int err;
@@ -425,6 +454,7 @@ static int clarett_stream_info(struct clarett *c, u8 band, u16 *playback,
 				 band, status, size, *playback, *capture);
 		return -EIO;
 	}
+	clarett_stream_latency(c, band, r, size, quiet);
 	return 0;
 }
 
@@ -675,6 +705,10 @@ void clarett_read_rx_live(struct clarett *c)
 	dev_dbg(&c->pci->dev,
 		"speed bands %u, capture channels live per band: %u/%u/%u\n",
 		c->speed_bands, c->rx_live[0], c->rx_live[1], c->rx_live[2]);
+	dev_dbg(&c->pci->dev,
+		"converter latency per band, playback/capture: %u/%u %u/%u %u/%u frames\n",
+		c->lat_play[0], c->lat_cap[0], c->lat_play[1], c->lat_cap[1],
+		c->lat_play[2], c->lat_cap[2]);
 }
 
 /* PORT_NAME{id} into buf, printable ASCII only; false if refused or empty. */

@@ -473,7 +473,9 @@ struct snd_rawmidi_substream;
  * leading capture channels the device still writes once ADAT S/MUX has
  * removed some (clarett_read_rx_live()). a + b matches the measured analogue
  * round-trip converter latency in frames at that band (28/24/23 on the
- * 8Pre); which word is the input and which the output is not known. The
+ * 8Pre). Which word is the output and which the input has not been measured;
+ * the driver takes a as playback and b as record, from the field order, and
+ * reports each as that direction's runtime delay (clarett_pcm_pointer()). The
  * request must be exactly one byte; a band past 2 is refused.
  *
  * The host issues only what the stream path needs: SET_CLOCK and the sync
@@ -481,6 +483,8 @@ struct snd_rawmidi_substream;
  */
 #define FCP_STREAM_INFO          0x007001
 #define CLARETT_SPEED_BANDS      3
+/* converter latency past this (frames) is taken as a bad reply, not reported */
+#define CLARETT_MAX_CONV_FRAMES  256
 #define FCP_GET_62               0x006002
 
 /*
@@ -1061,6 +1065,13 @@ struct clarett {
 	 * (clarett_read_rx_live); valid for the first speed_bands
 	 */
 	u8 rx_live[CLARETT_SPEED_BANDS];
+	/*
+	 * converter latency in frames per speed band, playback (DAC) and
+	 * capture (ADC): STREAM_INFO's a and b, read at probe; 0 = none
+	 * reported. Added to each direction's runtime delay.
+	 */
+	u16 lat_play[CLARETT_SPEED_BANDS];
+	u16 lat_cap[CLARETT_SPEED_BANDS];
 	/*
 	 * speed bands the device answered STREAM_INFO for (1 = single
 	 * speed only, 3 = up to 192 kHz): the rates the PCM offers
