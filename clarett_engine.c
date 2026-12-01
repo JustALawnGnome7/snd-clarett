@@ -533,14 +533,14 @@ void clarett_engine_stop(struct clarett *c)
 	clarett_svc_summary(c, &c->svc_st);
 	clarett_svc_check_silent(c, &c->svc_st);
 
-	/* disable ring 0 */
-	clarett_wl(c, STREAM_BLK0 + STREAM_OFF_CTRL, 0);
-	/* disable ring 1 */
-	clarett_wl(c, STREAM_BLK1 + STREAM_OFF_CTRL, 0);
+	/*
+	 * Stop with 0x110 = 0 alone, as the vendor driver does. The global
+	 * enable (0x20c) and 0x108 stay as armed and the next arm writes both
+	 * again. At teardown, bus mastering goes off before the rings are freed.
+	 */
 	clarett_wl(c, REG_STREAM_IRQ_ARM, 0);
-	clarett_wl(c, REG_STREAM_IRQ_CFG, 0);
 	/* flush posted writes */
-	clarett_rl(c, STREAM_BLK0 + STREAM_OFF_CTRL);
+	clarett_rl(c, REG_STREAM_IRQ_ARM);
 }
 
 /*
