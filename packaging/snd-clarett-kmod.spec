@@ -40,7 +40,7 @@
 %global debug_package %{nil}
 
 Name:           %{kmod_name}-kmod
-Version:        0.5.3
+Version:        0.5.4
 Release:        1%{?dist}
 Summary:        Focusrite Clarett/Red (Thunderbolt) ALSA kernel module
 
@@ -121,6 +121,14 @@ done
 %{?akmod_install}
 
 %changelog
+* Tue Dec 01 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.5.4-1
+- Report the converters' latency, from the unit's own figures, in each
+  direction's ALSA delay
+- Reset a unit whose stream engine stops raising periods, once the
+  stream has closed, so the next stream works without a power cycle;
+  a reset through sysfs now works with the driver bound
+- Stop the stream engine as the vendor driver does
+
 * Tue Nov 24 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.5.3-1
 - Ignore an all-ones read of the interrupt's notification register: a
   failed PCIe read could otherwise complete the command in flight and

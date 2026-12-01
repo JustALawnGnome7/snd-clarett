@@ -378,8 +378,9 @@ reads flash on the attach path.
   ever shows a bit whose meaning is not established. Silence during playback is the healthy state.
 - **warn** — degraded but working: a short MSI vector count, a subsystem that failed to register, a
   config-shadow seed failure, a transiently unreachable link, and a stream whose engine raised no
-  period at all (`stream engine raised no period`: armed, but moving no audio; a power cycle of
-  the unit clears it).
+  period at all (`stream engine raised no period`: armed, but moving no audio). The driver then
+  resets the device once the stream has closed (`device reset`), at most once every 30 s; if a
+  stream after that raises none either, or the reset fails, a power cycle of the unit clears it.
 - **err** — the device never became ready (no card was registered), or MSI could not be set up
   (probe fails: vector 0 completes every mailbox command).
 - **debug** — everything else: register dumps at probe and arm, descriptor-ring geometry, the
