@@ -515,6 +515,7 @@ static void clarett_hw_teardown(struct clarett *c)
 	/* stop the ISR queueing new notify work */
 	WRITE_ONCE(c->ctl_ready, false);
 	cancel_delayed_work_sync(&c->resume_work);
+	cancel_work_sync(&c->recover_work);
 	cancel_delayed_work_sync(&c->follow_work);
 	if (cancel_delayed_work_sync(&c->save_work))
 		clarett_data_cmd(c, FCP_ACTIVATE_PERSIST);
@@ -573,6 +574,7 @@ static void clarett_card_free(struct snd_card *card)
 	 */
 	WRITE_ONCE(c->ctl_ready, false);
 	cancel_delayed_work_sync(&c->resume_work);
+	cancel_work_sync(&c->recover_work);
 	/* nothing to flush to: the device is gone */
 	cancel_delayed_work_sync(&c->save_work);
 	cancel_work_sync(&c->notify_work);
@@ -628,6 +630,7 @@ static void clarett_init_state(struct clarett *c, struct snd_card *card,
 	INIT_DELAYED_WORK(&c->save_work, clarett_save_work);
 	INIT_DELAYED_WORK(&c->follow_work, clarett_follow_work);
 	INIT_DELAYED_WORK(&c->resume_work, clarett_resume_work);
+	INIT_WORK(&c->recover_work, clarett_recover_work);
 	atomic_set(&c->notify_bits, 0);
 	atomic_set(&c->cmd_inflight, 0);
 	atomic_set(&c->mbox_phase, 0);
@@ -1027,6 +1030,7 @@ static void clarett_remove(struct pci_dev *pci)
 	 */
 	WRITE_ONCE(c->ctl_ready, false); /* no new notify work from the ISR */
 	cancel_delayed_work_sync(&c->resume_work);
+	cancel_work_sync(&c->recover_work);
 	cancel_delayed_work_sync(&c->follow_work);
 	clarett_engine_stop(c);
 
@@ -1058,7 +1062,10 @@ static void clarett_shutdown(struct pci_dev *pci)
 	if (!card)
 		return;
 	c = card->private_data;
+	/* no recovery reset requested from here on */
+	WRITE_ONCE(c->ctl_ready, false);
 	cancel_delayed_work_sync(&c->resume_work);
+	cancel_work_sync(&c->recover_work);
 	cancel_delayed_work_sync(&c->follow_work);
 	clarett_hwdep_free(c); /* no-op unless the hwdep path armed the relay */
 	/*
@@ -1128,6 +1135,7 @@ static struct pci_driver clarett_driver = {
 	.id_table = clarett_ids,
 	.probe = clarett_probe,
 	.remove = clarett_remove,
+	.err_handler = &clarett_err_handlers,
 	.dev_groups = clarett_groups,
 	.shutdown = clarett_shutdown,
 };

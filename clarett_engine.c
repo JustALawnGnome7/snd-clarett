@@ -274,9 +274,14 @@ static void clarett_svc_check_silent(struct clarett *c,
 	ran_ms = ktime_ms_delta(ktime_get(), st->run_start);
 	if (ran_ms < CLARETT_SILENT_RUN_MS)
 		return;
-	dev_warn_ratelimited(&c->pci->dev,
-			     "stream engine raised no period in %lld ms; if every stream does this, power-cycle the unit\n",
-			     ran_ms);
+	if (clarett_request_recover(c))
+		dev_warn(&c->pci->dev,
+			 "stream engine raised no period in %lld ms; the device will be reset\n",
+			 ran_ms);
+	else
+		dev_warn_ratelimited(&c->pci->dev,
+				     "stream engine raised no period in %lld ms; if every stream does this, power-cycle the unit\n",
+				     ran_ms);
 }
 
 /*

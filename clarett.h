@@ -981,6 +981,12 @@ struct clarett {
 	struct delayed_work follow_work;
 	/* system resume: re-attach after the host is awake */
 	struct delayed_work resume_work;
+	/*
+	 * reset a stream engine that raised no period (clarett_recover_work);
+	 * recover_at = jiffies of the last one requested, 0 = never
+	 */
+	struct work_struct recover_work;
+	unsigned long recover_at;
 
 	/*
 	 * FCP hwdep level meter. fcp-server creates the "Level Meter"
@@ -1681,7 +1687,12 @@ void clarett_schedule_follow(struct clarett *c);
 
 /* pm.c */
 extern const struct dev_pm_ops clarett_pm;
+extern const struct pci_error_handlers clarett_err_handlers;
 void clarett_resume_work(struct work_struct *work);
+void clarett_recover_work(struct work_struct *work);
+bool clarett_request_recover(struct clarett *c);
+/* at most one engine-recovery reset per this long */
+#define CLARETT_RECOVER_INTERVAL_MS	30000
 
 /* pcm.c */
 int clarett_create_pcm(struct clarett *c);
