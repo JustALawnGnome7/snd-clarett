@@ -40,7 +40,7 @@
 %global debug_package %{nil}
 
 Name:           %{kmod_name}-kmod
-Version:        0.5.4
+Version:        0.6.0
 Release:        1%{?dist}
 Summary:        Focusrite Clarett/Red (Thunderbolt) ALSA kernel module
 
@@ -123,6 +123,17 @@ done
 %{?akmod_install}
 
 %changelog
+* Fri Dec 11 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.6.0-1
+- Publish the model ID the unit reports: as an ALSA card component,
+  FCP<family>:<model>, and as the sound card attributes fcp_family and
+  fcp_model
+- Name each model in udev, and so in PipeWire and the desktop, from
+  those attributes (79-clarett-naming.rules), in place of the
+  WirePlumber rules, which are removed
+- Reset the unit straight after a stream stop that leaves the stream
+  engine busy, before the next stream, instead of after that stream
+  has failed
+
 * Tue Dec 01 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.5.4-1
 - Report the converters' latency, from the unit's own figures, in each
   direction's ALSA delay
