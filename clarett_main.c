@@ -857,6 +857,44 @@ static bool clarett_create_interfaces(struct clarett *c)
 	return pcm_ok;
 }
 
+/*
+ * The unit's MODEL_ID answer as two sound card attributes,
+ * /sys/class/sound/cardN/fcp_family and fcp_model (decimal), one value per
+ * file, so a udev rule can name or configure the model the way it would a USB
+ * device by its product id: the PCI ids are the same on every model. Added
+ * only when the unit answered, before the card registers, so both exist by
+ * the time udev sees the card.
+ */
+static ssize_t fcp_family_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct snd_card *card = container_of(dev, struct snd_card, card_dev);
+	struct clarett *c = card->private_data;
+
+	return sysfs_emit(buf, "%u\n", c->id_family);
+}
+static DEVICE_ATTR_RO(fcp_family);
+
+static ssize_t fcp_model_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct snd_card *card = container_of(dev, struct snd_card, card_dev);
+	struct clarett *c = card->private_data;
+
+	return sysfs_emit(buf, "%u\n", c->id_model);
+}
+static DEVICE_ATTR_RO(fcp_model);
+
+static struct attribute *clarett_card_attrs[] = {
+	&dev_attr_fcp_family.attr,
+	&dev_attr_fcp_model.attr,
+	NULL
+};
+
+static const struct attribute_group clarett_card_group = {
+	.attrs = clarett_card_attrs,
+};
+
 /* The card's driver, names and components string. */
 static int clarett_name_card(struct clarett *c)
 {
@@ -892,7 +930,10 @@ static int clarett_name_card(struct clarett *c)
 	 */
 	snprintf(comp, sizeof(comp), "FCP%04x:%04x", c->id_family,
 		 c->id_model);
-	return snd_component_add(card, comp);
+	err = snd_component_add(card, comp);
+	if (err < 0)
+		return err;
+	return snd_card_add_dev_attr(card, &clarett_card_group);
 }
 
 /*

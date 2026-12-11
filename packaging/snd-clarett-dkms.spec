@@ -27,6 +27,8 @@ Summary:        Focusrite Clarett/Red (Thunderbolt) ALSA kernel module (DKMS)
 
 License:        GPL-2.0-only
 URL:            https://github.com/JustALawnGnome7/snd-clarett
+# %%{_udevrulesdir}
+BuildRequires:  systemd-rpm-macros
 Source0:        %{module_name}-%{version}.tar.gz
 
 BuildArch:      noarch
@@ -62,10 +64,10 @@ endorsed by Focusrite.
 %install
 mkdir -p %{buildroot}%{_usrsrc}/%{module_name}-%{version}
 cp -a . %{buildroot}%{_usrsrc}/%{module_name}-%{version}/
-# DKMS builds and installs modules and nothing else, so the WirePlumber naming drop-in is
-# installed by the package in its own right.
-install -D -m 644 wireplumber/51-clarett-naming.conf \
-    %{buildroot}%{_datadir}/wireplumber/wireplumber.conf.d/51-clarett-naming.conf
+# DKMS builds and installs modules and nothing else, so the udev naming rules are installed
+# by the package in their own right.
+install -D -m 644 udev/79-clarett-naming.rules \
+    %{buildroot}%{_udevrulesdir}/79-clarett-naming.rules
 
 %post
 # --rpm_safe_upgrade keeps an upgrade from tearing down the module the outgoing package's
@@ -81,7 +83,7 @@ dkms remove -m %{module_name} -v %{version} --all --rpm_safe_upgrade || :
 %license LICENSE LICENSES/Linux-syscall-note.txt
 %doc README.md DEVELOPMENT.md
 %{_usrsrc}/%{module_name}-%{version}
-%{_datadir}/wireplumber/wireplumber.conf.d/51-clarett-naming.conf
+%{_udevrulesdir}/79-clarett-naming.rules
 
 %changelog
 * Tue Dec 01 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.5.4-1

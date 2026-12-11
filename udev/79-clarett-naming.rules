@@ -1,0 +1,34 @@
+# Focusrite Clarett / Red Thunderbolt card naming for udev, and so for
+# PipeWire, WirePlumber and the desktop.
+#
+# The whole line shares PCI id 1cb5:0002, which pci.ids lists as the whole-line
+# name "Clarett"; udev's hwdb turns that into ID_MODEL_FROM_DATABASE on every
+# unit's sound card (78-sound-card.rules), and libspa-alsa turns that into
+# device.product.name, which WirePlumber prefers when it names the device. So
+# every model would display as "Clarett".
+#
+# snd-clarett publishes the unit's own model ID, the device's answer to FCP's
+# MODEL_ID query, as two sound card attributes:
+#
+#     /sys/class/sound/cardN/fcp_family   1 = Clarett, 2 = Red
+#     /sys/class/sound/cardN/fcp_model
+#
+# present only when the unit answered. This file maps each ID to the model's
+# name, after 78-sound-card.rules has set the database name and before
+# PipeWire's own rules run. Match both attributes, always: a model number
+# alone may be shared across families.
+#
+# Only IDs read from a real unit are listed. A unit not listed keeps the
+# database name; its card name (aplay -l) still names the model.
+
+SUBSYSTEM!="sound", GOTO="clarett_naming_end"
+KERNEL!="card*", GOTO="clarett_naming_end"
+ATTR{fcp_family}!="?*", GOTO="clarett_naming_end"
+
+ATTR{fcp_family}=="1", ATTR{fcp_model}=="1", ENV{ID_MODEL_FROM_DATABASE}="Clarett 8Pre"
+ATTR{fcp_family}=="1", ATTR{fcp_model}=="2", ENV{ID_MODEL_FROM_DATABASE}="Clarett 8PreX"
+ATTR{fcp_family}=="1", ATTR{fcp_model}=="3", ENV{ID_MODEL_FROM_DATABASE}="Clarett 4Pre"
+ATTR{fcp_family}=="1", ATTR{fcp_model}=="4", ENV{ID_MODEL_FROM_DATABASE}="Clarett 2Pre"
+ATTR{fcp_family}=="2", ATTR{fcp_model}=="6", ENV{ID_MODEL_FROM_DATABASE}="Red 8Line"
+
+LABEL="clarett_naming_end"

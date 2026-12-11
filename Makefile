@@ -4,7 +4,7 @@
 #   make modules_install  # install + depmod, so `modprobe snd-clarett` works (needs root)
 #   make load             # load in place, pulling in the ALSA modules it needs
 #   make dkms-install     # register with DKMS so it rebuilds on every kernel upgrade
-#   make wireplumber-install  # per-model names in PipeWire/GNOME (needs root)
+#   make udev-install     # per-model names in udev, from the unit's model ID (needs root)
 #   make dist             # source tarball, the input to the RPM packaging
 #   make rpm-akmod        # build the akmod RPM (rebuilds itself for each new kernel)
 #   make rpm-kmod         # build a binary kmod RPM for one kernel (KVER=...)
@@ -53,18 +53,18 @@ PKGNAME := snd-clarett
 CLARETT_VERSION := $(shell sed -n 's/^PACKAGE_VERSION="\(.*\)"$$/\1/p' $(CURDIR)/dkms.conf)
 
 # LICENSES/ (holding the Linux-syscall-note exception that clarett_fcp_uapi.h's SPDX tag refers
-# to) and wireplumber/ are directories, so anything consuming DISTFILES has to recurse —
+# to) and udev/ are directories, so anything consuming DISTFILES has to recurse —
 # hence `cp -r` below.
 DISTFILES := $(CLARETT_SRCS) $(CLARETT_HDRS) Makefile dkms.conf \
-             LICENSE LICENSES README.md DEVELOPMENT.md wireplumber
+             LICENSE LICENSES README.md DEVELOPMENT.md udev
 TARBALL   := $(PKGNAME)-$(CLARETT_VERSION).tar.gz
 DKMS_SRC  := /usr/src/$(PKGNAME)-$(CLARETT_VERSION)
 
-# WirePlumber searches the XDG data directories, and /usr/local/share is in their default, so
-# the drop-in follows PREFIX. Packages use /usr.
+# The udev rules follow PREFIX. Packages use /usr.
 PREFIX     ?= /usr/local
-WP_CONFDIR ?= $(PREFIX)/share/wireplumber/wireplumber.conf.d
-WP_DROPIN  := wireplumber/51-clarett-naming.conf
+# udev reads $(PREFIX)/lib/udev/rules.d for /usr and /usr/local alike.
+UDEV_RULESDIR ?= $(PREFIX)/lib/udev/rules.d
+UDEV_RULES    := udev/79-clarett-naming.rules
 
 # Ask rpm where its build tree is rather than assuming ~/rpmbuild: %_topdir is
 # configurable, and a wrong guess would stage the spec somewhere %akmod_install
@@ -88,7 +88,7 @@ KVER       ?= $(shell uname -r)
 MODDEPS = $(shell modinfo -F depends $(CURDIR)/snd-clarett.ko 2>/dev/null | tr ',' ' ')
 
 .PHONY: all clean modules_install load unload version dist \
-        wireplumber-install wireplumber-uninstall dkms-install dkms-uninstall rpm-akmod rpm-kmod
+        udev-install udev-uninstall dkms-install dkms-uninstall rpm-akmod rpm-kmod
 
 all:
 	$(MAKE) -C $(KDIR) M=$(CURDIR) CLARETT_VERSION=$(CLARETT_VERSION) modules
@@ -115,15 +115,16 @@ load:
 unload:
 	rmmod snd_clarett
 
-# The drop-in is userspace data, but it lives with the driver because its rules match the card
-# names this driver registers. DKMS and both RPMs install it too; this target is for the
-# `make load` / `modules_install` routes. Needs root.
-wireplumber-install:
-	install -D -m 644 $(WP_DROPIN) $(DESTDIR)$(WP_CONFDIR)/$(notdir $(WP_DROPIN))
-	@echo "Restart WirePlumber to apply: systemctl --user restart wireplumber"
+# Per-model names from the fcp_family/fcp_model card attributes. Userspace data, but it lives
+# with the driver because it reads attributes this driver publishes. DKMS and both RPMs install
+# it too; this target is for the `make load` / `modules_install` routes. Needs root; applies to
+# cards registered from then on (or after udevadm trigger).
+udev-install:
+	install -D -m 644 $(UDEV_RULES) $(DESTDIR)$(UDEV_RULESDIR)/$(notdir $(UDEV_RULES))
+	@echo "Apply to attached units: udevadm control --reload && udevadm trigger -s sound -c change"
 
-wireplumber-uninstall:
-	rm -f $(DESTDIR)$(WP_CONFDIR)/$(notdir $(WP_DROPIN))
+udev-uninstall:
+	rm -f $(DESTDIR)$(UDEV_RULESDIR)/$(notdir $(UDEV_RULES))
 
 # Source tarball named the way rpmbuild expects (%{name}-%{version}/ prefix inside), so
 # packaging/snd-clarett-kmod.spec can consume it unmodified. Only the files needed to
@@ -149,13 +150,13 @@ dkms-install:
 	dkms build -m $(PKGNAME) -v $(CLARETT_VERSION)
 	dkms install -m $(PKGNAME) -v $(CLARETT_VERSION) --force
 	@# dkms installs modules and nothing else, so the userspace config goes in separately.
-	$(MAKE) --no-print-directory wireplumber-install
+	$(MAKE) --no-print-directory udev-install
 	@echo "installed: modprobe snd-clarett now works, and rebuilds on kernel upgrade"
 
 dkms-uninstall:
 	-dkms remove -m $(PKGNAME) -v $(CLARETT_VERSION) --all
 	rm -rf $(DKMS_SRC)
-	$(MAKE) --no-print-directory wireplumber-uninstall
+	$(MAKE) --no-print-directory udev-uninstall
 
 # --- RPM packaging (Fedora / RPM Fusion kmodtool) ----------------------------
 #

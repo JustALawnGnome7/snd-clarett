@@ -600,8 +600,8 @@ struct clarett_clock_src {
 struct clarett_model {
 	/*
 	 * Human-readable model name ("Clarett 8PreX"), also the card shortname.
-	 * The rules in wireplumber/51-clarett-naming.conf match on it verbatim,
-	 * so a new or renamed model needs its rule there too.
+	 * udev/79-clarett-naming.rules names the model for udev and PipeWire
+	 * from its model ID; a new model needs its line there too.
 	 */
 	const char *name;
 	/*

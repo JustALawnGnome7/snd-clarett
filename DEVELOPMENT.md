@@ -213,10 +213,24 @@ answer as it gave it, whichever model entry the driver picked; it is absent if t
 answer. Known values: Clarett 8Pre `0001:0001`, 8PreX `0001:0002`, 4Pre `0001:0003`, 2Pre
 `0001:0004`, Red 8Line `0002:0006`.
 
+The same answer is on the sound card as two attributes, one value per file, decimal, present
+only when the unit answered:
+
+```
+$ cat /sys/class/sound/card4/fcp_family /sys/class/sound/card4/fcp_model
+1
+2
+```
+
+They exist before the card's first uevent, so udev rules can match them; `udev/79-clarett-naming.rules`
+uses them to set each model's name (`ID_MODEL_FROM_DATABASE`, which PipeWire takes as the device's
+product name, in place of pci.ids' whole-line "Clarett"). Match both: a model number alone may be
+shared across families. Install it with `make udev-install` (DKMS installs it too).
+
 The slug is the key `fcp-server` selects its per-model map by. Unlike `card->id` it is never mangled
 for uniqueness, so it is a stable contract. The model name is also the card's shortname
-(`api.alsa.card.name`), which `wireplumber/51-clarett-naming.conf` matches on — a new or renamed
-model needs its rule there too.
+(`api.alsa.card.name`); a new model needs its line in `udev/79-clarett-naming.rules` too, or
+PipeWire and the desktop show it as pci.ids' "Clarett".
 
 `/proc/asound/card<N>/clarett` carries the model name and the current sample rate, which
 `fcp-server` reads to choose the meter layout for the speed:

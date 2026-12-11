@@ -49,6 +49,8 @@ URL:            https://github.com/JustALawnGnome7/snd-clarett
 Source0:        %{kmod_name}-%{version}.tar.gz
 
 BuildRequires:  kmodtool
+# %%{_udevrulesdir}
+BuildRequires:  systemd-rpm-macros
 # Only needed when actually compiling a module. An akmod-only build ships source, so it
 # neither has nor needs a kernel tree; %%{kernels} being set is how kmodtool signals that
 # a real per-kernel build is happening.
@@ -72,11 +74,11 @@ endorsed by Focusrite.
 # Not optional decoration: kmodtool puts `Requires: %%{name}-common` on every kmod and akmod
 # subpackage it generates, so without this the packages build but will not install.
 %package -n %{name}-common
-Summary:          Documentation and WirePlumber configuration shared by every %{kmod_name} package
+Summary:          Documentation and udev configuration shared by every %{kmod_name} package
 
 %description -n %{name}-common
-Documentation for the %{kmod_name} kernel module, and the WirePlumber rules that name each
-card by model in PipeWire and the desktop. Shared by the per-kernel kmod packages and by the
+Documentation for the %{kmod_name} kernel module, and the udev rules that name each card by
+model in PipeWire and the desktop. Shared by the per-kernel kmod packages and by the
 akmod, and installed as a dependency of those; there is no reason to install it on its own.
 
 %files -n %{name}-common
@@ -84,7 +86,7 @@ akmod, and installed as a dependency of those; there is no reason to install it 
 %license %{kmod_name}-%{version}/LICENSES/Linux-syscall-note.txt
 %doc %{kmod_name}-%{version}/README.md
 %doc %{kmod_name}-%{version}/DEVELOPMENT.md
-%{_datadir}/wireplumber/wireplumber.conf.d/51-clarett-naming.conf
+%{_udevrulesdir}/79-clarett-naming.rules
 
 %prep
 %{?kmodtool_check}
@@ -109,8 +111,8 @@ done
 %install
 # Unconditional, and outside the loop below: an akmod build compiles nothing and runs no
 # per-kernel iteration, but its -common package still has to carry the configuration file.
-install -D -m 644 %{kmod_name}-%{version}/wireplumber/51-clarett-naming.conf \
-    %{buildroot}%{_datadir}/wireplumber/wireplumber.conf.d/51-clarett-naming.conf
+install -D -m 644 %{kmod_name}-%{version}/udev/79-clarett-naming.rules \
+    %{buildroot}%{_udevrulesdir}/79-clarett-naming.rules
 
 for kernel_version in %{?kernel_versions}; do
     install -D -m 755 _kmod_build_${kernel_version%%%%___*}/%{kmod_name}.ko \

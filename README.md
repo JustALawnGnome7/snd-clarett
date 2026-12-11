@@ -141,7 +141,7 @@ Do not install the akmod and DKMS versions together — both land in depmod's se
 which one loads is undefined (`modinfo -n snd-clarett` names the winner).
 
 Every packaged route loads the module automatically when the interface appears, and installs
-the WirePlumber configuration described under *Using it*.
+the udev naming rules described under *Using it*.
 
 ### Secure Boot
 
@@ -209,13 +209,13 @@ pactl set-card-profile <card name> off         # set it back to pro-audio afterw
 
 Because every model shares one PCI id, which `pci.ids` names just "Clarett", every unit would
 otherwise show up in the desktop as *"Clarett Multichannel"*.
-`wireplumber/51-clarett-naming.conf` names each card after the model the driver detected
-("Clarett 2Pre", "Red 8Line", …), which also tells two units apart. The packaged routes install
-it; otherwise:
+`udev/79-clarett-naming.rules` names each card after the model the unit reports
+("Clarett 2Pre", "Red 8Line", …), from the card's `fcp_family` and `fcp_model` attributes, for
+everything that reads udev, PipeWire included. The packaged routes install it; otherwise:
 
 ```sh
-sudo make wireplumber-install    # sudo make wireplumber-uninstall removes it
-systemctl --user restart wireplumber
+sudo make udev-install           # sudo make udev-uninstall removes it
+sudo udevadm control --reload && sudo udevadm trigger -s sound -c change
 ```
 
 ### MIDI
