@@ -400,6 +400,11 @@ reads flash on the attach path.
   period at all (`stream engine raised no period`: armed, but moving no audio). The driver then
   resets the device once the stream has closed (`device reset`), at most once every 30 s; if a
   stream after that raises none either, or the reset fails, a power cycle of the unit clears it.
+  The usual cause is caught one stream earlier: about one stop in a thousand at 96 or 192 kHz leaves
+  the capture block hung on its last descriptor (`0x110` bit 0, which reads 1 while the engine runs,
+  stays set; no register write releases it), and the next arm would raise no period. The driver
+  checks `0x110` after every stop and resets the device straight away when it has not gone idle
+  (`stream engine did not go idle after the stop`), so the next stream starts on a clean engine.
 - **err** — the device never became ready (no card was registered), or MSI could not be set up
   (probe fails: vector 0 completes every mailbox command).
 - **debug** — everything else: register dumps at probe and arm, descriptor-ring geometry, the

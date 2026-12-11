@@ -5,6 +5,7 @@
  */
 #include <linux/pci.h>
 #include <linux/delay.h>
+#include <linux/iopoll.h>
 #include <linux/sched.h>
 #include <linux/ktime.h>
 #include "clarett.h"
@@ -263,25 +264,58 @@ static void clarett_svc_summary(struct clarett *c, struct clarett_svc_stats *st)
  * silent. Not for a device that left the bus, nor for an engine stopped
  * before it could have raised an event.
  */
-static void clarett_svc_check_silent(struct clarett *c,
+static bool clarett_svc_check_silent(struct clarett *c,
 				     const struct clarett_svc_stats *st)
 {
 	s64 ran_ms;
 
 	if (pci_dev_is_disconnected(c->pci) || !st->run_start ||
 	    atomic_read(&c->stream_periods))
-		return;
+		return false;
 	ran_ms = ktime_ms_delta(ktime_get(), st->run_start);
 	if (ran_ms < CLARETT_SILENT_RUN_MS)
-		return;
-	if (clarett_request_recover(c))
+		return false;
+	if (clarett_request_recover(c)) {
 		dev_warn(&c->pci->dev,
 			 "stream engine raised no period in %lld ms; the device will be reset\n",
 			 ran_ms);
+		return true;
+	}
+	dev_warn_ratelimited(&c->pci->dev,
+			     "stream engine raised no period in %lld ms; if every stream does this, power-cycle the unit\n",
+			     ran_ms);
+	return false;
+}
+
+/* How long a stopped engine may take to report itself idle in 0x110 bit 0. */
+#define CLARETT_STOP_SETTLE_US	5000
+
+/*
+ * After the stop: 0x110 bit 0 reads 1 while the engine runs and 0 once both
+ * blocks have gone idle, at once on a good stop. About one stop in a thousand
+ * at 96 or 192 kHz leaves the capture block hung on one last descriptor: bit 0
+ * stays set, the playback block goes idle, and the next arm raises no period.
+ * No register write releases it (not time, nor 0x110 = 0 again, nor clearing
+ * the enables); a reset does. So reset now, in the gap before the next
+ * stream, rather than after that stream has failed.
+ */
+static void clarett_check_stopped(struct clarett *c)
+{
+	u32 arm;
+
+	if (!read_poll_timeout(clarett_rl, arm,
+			       arm == 0xffffffff || !(arm & 1), 500,
+			       CLARETT_STOP_SETTLE_US, false, c,
+			       REG_STREAM_IRQ_ARM))
+		return;
+	if (clarett_request_recover(c))
+		dev_warn(&c->pci->dev,
+			 "stream engine did not go idle after the stop (0x110 = %#x); the device will be reset\n",
+			 arm);
 	else
 		dev_warn_ratelimited(&c->pci->dev,
-				     "stream engine raised no period in %lld ms; if every stream does this, power-cycle the unit\n",
-				     ran_ms);
+				     "stream engine did not go idle after the stop (0x110 = %#x); the next stream may fail\n",
+				     arm);
 }
 
 /*
@@ -506,6 +540,8 @@ void clarett_engine_run(struct clarett *c)
  */
 void clarett_engine_stop(struct clarett *c)
 {
+	bool silent;
+
 	/*
 	 * CLAIM THE TEARDOWN UNDER pcm_lock. Both directions can close at once,
 	 * and clarett_pcm_detach() tests "last one out" after dropping the
@@ -531,7 +567,7 @@ void clarett_engine_stop(struct clarett *c)
 		synchronize_irq(pci_irq_vector(c->pci, 0));
 	clarett_svc_collect(c, &c->svc_st);
 	clarett_svc_summary(c, &c->svc_st);
-	clarett_svc_check_silent(c, &c->svc_st);
+	silent = clarett_svc_check_silent(c, &c->svc_st);
 
 	/*
 	 * Stop with 0x110 = 0 alone, as the vendor driver does. The global
@@ -539,8 +575,11 @@ void clarett_engine_stop(struct clarett *c)
 	 * again. At teardown, bus mastering goes off before the rings are freed.
 	 */
 	clarett_wl(c, REG_STREAM_IRQ_ARM, 0);
-	/* flush posted writes */
-	clarett_rl(c, REG_STREAM_IRQ_ARM);
+	/* the read flushes the write; a silent stream is being reset already */
+	if (!silent)
+		clarett_check_stopped(c);
+	else
+		clarett_rl(c, REG_STREAM_IRQ_ARM);
 }
 
 /*
