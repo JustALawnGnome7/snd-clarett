@@ -205,8 +205,13 @@ snd-usb-audio puts a USB card's `USB<vid>:<pid>` — readable through the ALSA c
 
 ```
 $ alsactl info 4 | grep components
-  components: Clarett:clarett-8prex
+  components: Clarett:clarett-8prex FCP0001:0002
 ```
+
+The second component, `FCP<family>:<model>` (hex, four digits each), is the unit's own `MODEL_ID`
+answer as it gave it, whichever model entry the driver picked; it is absent if the unit did not
+answer. Known values: Clarett 8Pre `0001:0001`, 8PreX `0001:0002`, 4Pre `0001:0003`, 2Pre
+`0001:0004`, Red 8Line `0002:0006`.
 
 The slug is the key `fcp-server` selects its per-model map by. Unlike `card->id` it is never mangled
 for uniqueness, so it is a stable contract. The model name is also the card's shortname

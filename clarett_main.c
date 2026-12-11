@@ -862,6 +862,7 @@ static int clarett_name_card(struct clarett *c)
 {
 	struct snd_card *card = c->card;
 	char comp[48];
+	int err;
 
 	strscpy(card->driver, "Clarett", sizeof(card->driver));
 	/*
@@ -881,6 +882,16 @@ static int clarett_name_card(struct clarett *c)
 	 * ${CardComponents}. fcp-server keys its per-model maps on it.
 	 */
 	snprintf(comp, sizeof(comp), "Clarett:%s", c->model->slug);
+	err = snd_component_add(card, comp);
+	if (err < 0 || !c->id_ok)
+		return err;
+	/*
+	 * The device's own MODEL_ID answer, in snd-usb-audio's "USB<vid>:<pid>"
+	 * shape ("FCP0001:0002" on an 8PreX): what the unit reports, whichever
+	 * model entry the driver picked. Absent if the unit did not answer.
+	 */
+	snprintf(comp, sizeof(comp), "FCP%04x:%04x", c->id_family,
+		 c->id_model);
 	return snd_component_add(card, comp);
 }
 
