@@ -43,11 +43,11 @@ void clarett_engine_irq_summary(struct clarett *c, u32 sum)
 	st->cause_or |= sum;
 	if (sum & IRQ0_CAUSE_TX_UNDERRUN)
 		st->underruns++;
+	if (sum & IRQ0_CAUSE_RX_FAULT)
+		st->rx_faults++;
 	/*
 	 * A bit nobody has characterised. Worth one line at info, since every
-	 * capture of every model has only ever shown the known ones, and the
-	 * open question (whether bits 4 and 5 are stream errors) is settled the
-	 * first time this prints.
+	 * capture of every model has only ever shown the known ones.
 	 */
 	if ((sum & ~IRQ0_CAUSE_KNOWN) && !st->cause_told) {
 		st->cause_told = true;
@@ -172,6 +172,7 @@ static void clarett_svc_collect(struct clarett *c, struct clarett_svc_stats *st)
 	st->bad_or = is->bad_or;
 	st->overruns = is->overruns;
 	st->underruns = is->underruns;
+	st->rx_faults = is->rx_faults;
 	st->cause_or = is->cause_or;
 	spin_unlock_irqrestore(&c->irq_lock, flags);
 	st->backstops = atomic_read(&c->svc_backstops);
@@ -192,8 +193,8 @@ static void clarett_svc_fold(struct clarett_svc_stats *st)
 /*
  * Close a 2-second window: log it, fold it into the run, start the next. The
  * line is at info only when the window had a late tick, a device-side period
- * overrun, a playback underrun, a rejected sample or an event only the
- * backstop found. Every window, without
+ * overrun, a playback underrun, a capture fault, a rejected sample or an event
+ * only the backstop found. Every window, without
  * the mailbox trace:
  *   echo 'format "stream-svc:" +p' |
  *     tee /sys/kernel/debug/dynamic_debug/control
@@ -203,19 +204,22 @@ static void clarett_svc_window(struct clarett *c, struct clarett_svc_stats *st)
 	bool bad = st->gap_late || st->bad_reads != st->prev_bad_reads ||
 		   st->overruns != st->prev_overruns ||
 		   st->underruns != st->prev_underruns ||
+		   st->rx_faults != st->prev_rx_faults ||
 		   st->backstops != st->prev_backstops;
 
 	clarett_svc_log(c, bad,
-			"stream-svc: periods=%d ctr=0x%x wraps=%u gapmax=%lluus readmax=%lluus late=%u stepmax=0x%x badreads=%u badbits=0x%08x overrun=%u underrun=%u backstop=%u\n",
+			"stream-svc: periods=%d ctr=0x%x wraps=%u gapmax=%lluus readmax=%lluus late=%u stepmax=0x%x badreads=%u badbits=0x%08x overrun=%u underrun=%u rxfault=%u backstop=%u\n",
 			atomic_read(&c->stream_periods), c->stream_ctr,
 			st->wraps, st->gap_max_us, st->read_us_max,
 			st->gap_late, st->step_max, st->bad_reads, st->bad_or,
-			st->overruns, st->underruns, st->backstops);
+			st->overruns, st->underruns, st->rx_faults,
+			st->backstops);
 
 	clarett_svc_fold(st);
 	st->prev_bad_reads = st->bad_reads;
 	st->prev_overruns = st->overruns;
 	st->prev_underruns = st->underruns;
+	st->prev_rx_faults = st->rx_faults;
 	st->prev_backstops = st->backstops;
 
 	st->gap_max_us = 0;
@@ -237,16 +241,16 @@ static void clarett_svc_summary(struct clarett *c, struct clarett_svc_stats *st)
 	clarett_svc_fold(st);
 
 	clarett_svc_log(c, st->run_late || st->bad_reads || st->overruns ||
-			st->underruns || st->backstops,
+			st->underruns || st->rx_faults || st->backstops,
 			"stream-svc: stopped (periods=%d ctr=0x%x wraps=%u ptr0=0x%x ptr1=0x%x; "
-			"run gapmax=%lluus readmax=%lluus late=%u stepmax=0x%x badreads=%u badbits=0x%08x overrun=%u underrun=%u backstop=%u cause=0x%08x)\n",
+			"run gapmax=%lluus readmax=%lluus late=%u stepmax=0x%x badreads=%u badbits=0x%08x overrun=%u underrun=%u rxfault=%u backstop=%u cause=0x%08x)\n",
 			atomic_read(&c->stream_periods), c->stream_ctr,
 			st->wraps, readl(bar + STREAM_BLK0 + STREAM_OFF_PTR),
 			readl(bar + STREAM_BLK1 + STREAM_OFF_PTR),
 			st->run_gap_max_us, st->run_read_us_max, st->run_late,
 			st->run_step_max, st->bad_reads, st->bad_or,
-			st->overruns, st->underruns, st->backstops,
-			st->cause_or);
+			st->overruns, st->underruns, st->rx_faults,
+			st->backstops, st->cause_or);
 }
 
 /*

@@ -214,16 +214,27 @@ struct snd_rawmidi_substream;
  *        kept up and none of the three happened. A host that is late
  *        refilling the ring cannot raise it: the device has no ownership bit
  *        and plays whatever the ring holds.
+ * bit5   the capture engine has failed. Established the same way (Red 8Line,
+ *        REG_STREAM_IRQ_CFG = 2 at 96 kHz): the capture block's level held
+ *        its usual value on every period interrupt, then within 114 us
+ *        (five descriptors) this bit raised an interrupt of its own, off
+ *        the period beat, and the level read 0x1ff, its reset value, not a
+ *        count. It did so in three runs of three; at four times the rate,
+ *        or at 48 kHz, it never appeared. Left running, the engine took the
+ *        PCIe link down about 100 ms later; stopped at once, the next stream
+ *        was fine.
+ *        Whether a backlog of capture writes to the host causes it is not
+ *        visible in any register.
  *
- * Bits 4 and 5 are NOT the period-overrun error they were suspected of being:
- * driven to 26 device-flagged overruns at the cadence floor (a 16-frame period
- * at 48, 96 and 192 kHz, capture and duplex), this register showed nothing but
- * bits 31 and 29. The overrun is reported where it always was, in the block's
- * own cause word (CLARETT_CTR_OVERRUN in 0x300). Bit 5 has never been seen
- * set; a capture-side counterpart of bit 4 is a guess. The interrupt sweep
- * counts bit 4 (underrun= in the servicer telemetry), ORs every value it reads
- * into cause=, and reports any other unknown bit at info, so the next one to
- * fire says so.
+ * Neither bit can occur at the vendor's REG_STREAM_IRQ_CFG = 0x10, which is
+ * all the driver writes. Nor are they the period-overrun error they were once
+ * suspected of being: driven to 26 device-flagged overruns at the cadence
+ * floor (a 16-frame period at 48, 96 and 192 kHz, capture and duplex), this
+ * register showed nothing but bits 31 and 29. The overrun is reported where it
+ * always was, in the block's own cause word (CLARETT_CTR_OVERRUN in 0x300).
+ * The interrupt sweep counts bits 4 and 5 (underrun= and rxfault= in the
+ * servicer telemetry), ORs every value it reads into cause=, and reports any
+ * bit outside IRQ0_CAUSE_KNOWN at info, so the next new one says so.
  *
  * Reading 0x100 is not what re-arms the interrupt: with nothing reading it,
  * the device still raised one MSI per period event (Red 8Line, 60ch duplex,
@@ -242,7 +253,8 @@ struct snd_rawmidi_substream;
 #define IRQ0_CAUSE_NOTIFY        0x20000000u	/* 0x400 */
 #define IRQ0_CAUSE_MIDI          0x10000000u	/* MIDI receive/transmit */
 #define IRQ0_CAUSE_TX_UNDERRUN   0x00000010u
-#define IRQ0_CAUSE_KNOWN         0xf000001fu
+#define IRQ0_CAUSE_RX_FAULT      0x00000020u
+#define IRQ0_CAUSE_KNOWN         0xf000003fu
 #define DOORBELL_SUBMIT          1
 #define DOORBELL_ACK             2
 
@@ -809,7 +821,7 @@ struct clarett_irq_stats {
 	u64 gap_max_us, sweep_us_max;
 	u32 gap_late, step_max;
 	/* per stream, cumulative */
-	u32 wraps, bad_reads, bad_or, overruns, underruns, cause_or;
+	u32 wraps, bad_reads, bad_or, overruns, underruns, rx_faults, cause_or;
 	bool seen, cause_told;
 };
 
@@ -835,13 +847,19 @@ struct clarett_svc_stats {
 	 * dry). A count of samples, not of separate events.
 	 */
 	u32 underruns;
+	/*
+	 * 0x100 reads showing IRQ0_CAUSE_RX_FAULT (the capture engine failed).
+	 * Also a count of samples.
+	 */
+	u32 rx_faults;
 	/* backstop sweeps that found an event the interrupt had not reported */
 	u32 backstops;
 	/*
 	 * Previous window's values of the cumulative counters, so a window can
 	 * tell whether IT was bad.
 	 */
-	u32 prev_bad_reads, prev_overruns, prev_underruns, prev_backstops;
+	u32 prev_bad_reads, prev_overruns, prev_underruns, prev_rx_faults;
+	u32 prev_backstops;
 	/*
 	 * Run-wide worst case, for the one-line summary at stop (the windows
 	 * reset their own maxima).
