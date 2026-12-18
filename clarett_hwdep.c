@@ -83,36 +83,6 @@ static int clarett_hwdep_cmd(struct clarett *c, struct fcp_cmd __user *arg)
 	if (err)
 		goto out;
 
-	/*
-	 * Meter-source follow (clarett_meter_source_follow()) on a write of
-	 * the selector byte: SET_DATA {u32 offset, u32 len, value...} with
-	 * offset 184, len 1.
-	 */
-	if (cmd.opcode == FCP_SET_DATA && cmd.req_size >= 9 &&
-	    clarett_get_le32(data) == METER_SOURCE_OFFSET &&
-	    clarett_get_le32((const u8 *)data + 4) == 1)
-		clarett_meter_source_follow(c, ((const u8 *)data)[8]);
-
-	/*
-	 * Persist fcp-server's config changes to flash: a change arrives as
-	 * SET_DATA + DATA_CMD{activate}, and the device persists only some
-	 * config by itself, so schedule the debounced save on the commit
-	 * (clarett_schedule_persist()). Not on the persist command itself, so
-	 * a relayed save can't reschedule endlessly.
-	 */
-	if (cmd.opcode == FCP_DATA_CMD && cmd.req_size >= 4 &&
-	    clarett_get_le32(data) != FCP_ACTIVATE_PERSIST)
-		clarett_schedule_persist(c);
-
-	/*
-	 * A committed SW/HW switch: the device raises no event for it, so bring
-	 * the newly HW-controlled output's stored SW gain to the knob now
-	 * (clarett_hw_gain_follow).
-	 */
-	if (cmd.opcode == FCP_DATA_CMD && cmd.req_size >= 4 &&
-	    clarett_get_le32(data) == HWEN_ACTIVATE)
-		clarett_schedule_follow(c);
-
 	if (cmd.resp_size && copy_to_user(arg->data, data, cmd.resp_size))
 		err = -EFAULT;
 out:
@@ -677,6 +647,27 @@ void clarett_hwdep_notify(struct clarett *c, u32 ev)
 	atomic_or(ev, &c->hwdep_notify_event);
 	schedule_delayed_work(&c->hwdep_notify_dwork,
 			      msecs_to_jiffies(CLARETT_NOTIFY_MS));
+}
+
+/*
+ * The relay's process-context half: the ISR collects the device's event bits
+ * into notify_bits and queues this.
+ */
+void clarett_notify_work(struct work_struct *work)
+{
+	struct clarett *c = container_of(work, struct clarett, notify_work);
+	u32 ev = atomic_xchg(&c->notify_bits, 0);
+
+	if (!ev)
+		return;
+
+	/*
+	 * The controls live in fcp-server, so a notification is only relayed;
+	 * it re-reads whatever it owns.
+	 */
+	clarett_hwdep_notify(c, ev);
+
+	dev_dbg(&c->pci->dev, "async notification handled: 0x%x\n", ev);
 }
 
 /*

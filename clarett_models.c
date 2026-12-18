@@ -10,42 +10,6 @@
 /* --- per-model descriptors ---------------------------------------------- */
 
 /*
- * "Line NN (descr)" format matching the USB models; the 8PreX has no USB
- * sibling, so only the monitor pair carries a descr (outputs 3-10 are generic
- * line outs per its XML).
- */
-static const struct clarett_out_gain clarett_8prex_gains[] = {
-	{ "Line 01 (Monitor L)", 32 }, { "Line 02 (Monitor R)", 33 },
-	{ "Line 03", 36 }, { "Line 04", 37 },
-	{ "Line 05", 40 }, { "Line 06", 41 },
-	{ "Line 07", 44 }, { "Line 08", 45 },
-	{ "Line 09", 48 }, { "Line 10", 49 },
-};
-
-/*
- * Hardware-meter sources for the 8PreX (activate 8). Selecting one writes its
- * three per-band channel-index tables (@136/146/156) then SET_DATA{184}.
- */
-static const struct clarett_meter_source clarett_8prex_meter_sources[] = {
-	{ "Analogue", 1, {
-		{  0,  1,  2,  3,  4,  5,  6,  7, 26, 27 },
-		{  0,  1,  2,  3,  4,  5,  6,  7, 18, 19 },
-		{  0,  1,  2,  3,  4,  5,  6,  7, 14, 15 } } },
-	{ "S/PDIF", 2, {
-		{  8,  9, 255, 255, 255, 255, 255, 255, 26, 27 },
-		{  8,  9, 255, 255, 255, 255, 255, 255, 18, 19 },
-		{  8,  9, 255, 255, 255, 255, 255, 255, 14, 15 } } },
-	{ "ADAT 1", 4, {
-		{ 10, 11, 12, 13, 14, 15, 16, 17, 26, 27 },
-		{ 10, 11, 12, 13, 255, 255, 255, 255, 18, 19 },
-		{ 10, 11, 255, 255, 255, 255, 255, 255, 14, 15 } } },
-	{ "ADAT 2", 8, {
-		{ 18, 19, 20, 21, 22, 23, 24, 25, 26, 27 },
-		{ 14, 15, 16, 17, 255, 255, 255, 255, 18, 19 },
-		{ 12, 13, 255, 255, 255, 255, 255, 255, 14, 15 } } },
-};
-
-/*
  * Selectable clock sources for the "Clock Source" control, Internal first.
  * Values are the SET_CLOCK enums (clarett.h): Internal 24, S/PDIF 3, ADAT 0,
  * shared by the whole line. The 8PreX adds its second ADAT port (1) and its
@@ -70,12 +34,8 @@ static const struct clarett_model clarett_8prex = {
 	.slug = "clarett-8prex",
 	.id_family = MODEL_ID_FAMILY_CLARETT,
 	.id_model = 2,
-	.out_gains = clarett_8prex_gains,
-	.n_out_gains = ARRAY_SIZE(clarett_8prex_gains),
 	.has_midi = true,
 	.notify_word = true,
-	.meter_sources = clarett_8prex_meter_sources,
-	.n_meter_sources = ARRAY_SIZE(clarett_8prex_meter_sources),
 	.capture_channels = STREAM_CHANS,
 	.playback_channels = STREAM_CHANS,
 	.rx_live_mid = 20,    /* two ADAT ports: ch20-27 gone at double speed */
@@ -86,23 +46,12 @@ static const struct clarett_model clarett_8prex = {
 	.rx_loopback_at = 10, /* after analogue 1-8 + S/PDIF 1-2 */
 };
 
-/*
- * Clarett 2Pre (Thunderbolt): 4 playback / 14 record, the first 4 of the 8PreX
- * output gains. The names mirror scarlett2's Clarett 2Pre USB line_out_descrs,
- * in its "Line %02d (%s)" format.
- */
-static const struct clarett_out_gain clarett_2pre_gains[] = {
-	{ "Line 01 (Monitor L)", 32 }, { "Line 02 (Monitor R)", 33 },
-	{ "Line 03 (Headphones L)", 36 }, { "Line 04 (Headphones R)", 37 },
-};
-
+/* Clarett 2Pre (Thunderbolt): 4 playback / 14 record. */
 const struct clarett_model clarett_2pre = {
 	.name = "Clarett 2Pre",
 	.slug = "clarett-2pre",
 	.id_family = MODEL_ID_FAMILY_CLARETT,
 	.id_model = 4,
-	.out_gains = clarett_2pre_gains,
-	.n_out_gains = ARRAY_SIZE(clarett_2pre_gains),
 	.has_midi = true,
 	.notify_word = true,
 	/* record-outputs pin count (12 record + 2 loopback) */
@@ -121,22 +70,13 @@ const struct clarett_model clarett_2pre = {
 };
 
 /*
- * Clarett 4Pre (Thunderbolt): 8 playback / 20 record (18 record + 2 loopback),
- * six output gains (no 44/45 pair). Names as scarlett2's Clarett 4Pre USB.
+ * Clarett 4Pre (Thunderbolt): 8 playback / 20 record (18 record + 2 loopback).
  */
-static const struct clarett_out_gain clarett_4pre_gains[] = {
-	{ "Line 01 (Monitor L)", 32 }, { "Line 02 (Monitor R)", 33 },
-	{ "Line 03 (Headphones 1 L)", 36 }, { "Line 04 (Headphones 1 R)", 37 },
-	{ "Line 05 (Headphones 2 L)", 40 }, { "Line 06 (Headphones 2 R)", 41 },
-};
-
 static const struct clarett_model clarett_4pre = {
 	.name = "Clarett 4Pre",
 	.slug = "clarett-4pre",
 	.id_family = MODEL_ID_FAMILY_CLARETT,
 	.id_model = 3,
-	.out_gains = clarett_4pre_gains,
-	.n_out_gains = ARRAY_SIZE(clarett_4pre_gains),
 	.has_midi = true,
 	.notify_word = true,
 	.capture_channels = 20,	/* record-outputs pin count */
@@ -151,25 +91,13 @@ static const struct clarett_model clarett_4pre = {
 
 /*
  * Clarett 8Pre (Thunderbolt), a different model from the 8PreX: one ADAT bank,
- * so 20 playback / 20 record against the 8PreX's 28/28. The 8PreX's ten gain
- * offsets, named as scarlett2's Clarett 8Pre USB (Monitor L/R, four unlabelled
- * line outs, Headphones 1/2).
+ * so 20 playback / 20 record against the 8PreX's 28/28.
  */
-static const struct clarett_out_gain clarett_8pre_gains[] = {
-	{ "Line 01 (Monitor L)", 32 }, { "Line 02 (Monitor R)", 33 },
-	{ "Line 03", 36 }, { "Line 04", 37 },
-	{ "Line 05", 40 }, { "Line 06", 41 },
-	{ "Line 07 (Headphones 1 L)", 44 }, { "Line 08 (Headphones 1 R)", 45 },
-	{ "Line 09 (Headphones 2 L)", 48 }, { "Line 10 (Headphones 2 R)", 49 },
-};
-
 static const struct clarett_model clarett_8pre = {
 	.name = "Clarett 8Pre",
 	.slug = "clarett-8pre",
 	.id_family = MODEL_ID_FAMILY_CLARETT,
 	.id_model = 1,
-	.out_gains = clarett_8pre_gains,
-	.n_out_gains = ARRAY_SIZE(clarett_8pre_gains),
 	.has_midi = true,
 	.notify_word = true,
 	.capture_channels = 20,  /* 18 record + 2 loopback */
@@ -183,14 +111,9 @@ static const struct clarett_model clarett_8pre = {
 };
 
 /*
- * Focusrite Red 8Line: playback=64, capture=60 (58 record + 2 loopback). Left
- * empty on purpose:
- *  - out_gains: the Red's output gains are 16-bit values on a 2-byte stride,
- *    and clarett_hw_gain_follow() writes a byte, so it would write half a gain
- *    field;
- *  - meter_sources: the Red's front-panel meter bridge is not mapped;
- *  - has_midi: the Red range has no MIDI.
- * Its controls are fcp-server's, through the FCP hwdep.
+ * Focusrite Red 8Line: playback=64, capture=60 (58 record + 2 loopback). No
+ * has_midi: the Red range has no MIDI. Its controls are fcp-server's, through
+ * the FCP hwdep.
  */
 /*
  * The same values on every Red model (the Pre models' descriptors list them in

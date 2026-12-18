@@ -213,13 +213,12 @@ static void clarett_read_serial(struct clarett *c)
 }
 
 /*
- * Seed the whole config shadow from the device, so the command-3 enable bytes
- * (72/73) have their real values for a safe read-modify-write of their packed
- * bits. The first GET after programming the DMA address can come back empty,
- * so retry briefly; a refusing device returns size=0 and no payload, so check
- * the size too.
+ * Read the head of the config space into the shadow, for the firmware versions
+ * the probe line prints. The first GET after programming the DMA address can
+ * come back empty, so retry briefly; a refusing device returns size=0 and no
+ * payload, so check the size too.
  */
-int clarett_seed_shadow(struct clarett *c)
+static int clarett_seed_shadow(struct clarett *c)
 {
 	u8 req[8], buf[CLARETT_CONFIG_SIZE];
 	u16 size;
@@ -236,38 +235,10 @@ int clarett_seed_shadow(struct clarett *c)
 
 		if (size >= CLARETT_CONFIG_SIZE) {
 			memcpy(c->shadow, buf, CLARETT_CONFIG_SIZE);
-			/*
-			 * Only 24/28/112 are known to read back live; mark just
-			 * those known. The rest of the seed — preamp Mode/Air
-			 * in particular — is not device-reported, so it stays
-			 * unknown and its first write goes through.
-			 */
-			set_bit(24,  c->shadow_known);
-			set_bit(28,  c->shadow_known);
-			set_bit(112, c->shadow_known);
 			return 0;
 		}
 	}
 	return -EIO;
-}
-
-/*
- * Make the two monitor outputs follow the monitor section's Mute/Dim. Without
- * these command-3 enable bits, writing the global Mute (24) / Dim (28) flips
- * the master flag but no output obeys it. RMW from the seeded shadow so the
- * other outputs' enable bits are kept; idempotent — clarett_write_bits()
- * no-ops if the bits are already set.
- */
-int clarett_enable_monitor_hw_controls(struct clarett *c)
-{
-	int err;
-
-	err = clarett_write_bits(c, HWEN_MUTE_OFFSET, HWEN_MONITOR_MUTE_MASK,
-				 HWEN_MONITOR_MUTE_MASK, HWEN_ACTIVATE);
-	if (err)
-		return err;
-	return clarett_write_bits(c, HWEN_DIM_OFFSET, HWEN_MONITOR_DIM_MASK,
-				  HWEN_MONITOR_DIM_MASK, HWEN_ACTIVATE);
 }
 
 /*
@@ -516,9 +487,6 @@ static void clarett_hw_teardown(struct clarett *c)
 	WRITE_ONCE(c->ctl_ready, false);
 	cancel_delayed_work_sync(&c->resume_work);
 	cancel_work_sync(&c->recover_work);
-	cancel_delayed_work_sync(&c->follow_work);
-	if (cancel_delayed_work_sync(&c->save_work))
-		clarett_data_cmd(c, FCP_ACTIVATE_PERSIST);
 	cancel_work_sync(&c->notify_work);
 	/* stop MIDI TX and its interrupt */
 	clarett_midi_stop(c);
@@ -536,8 +504,6 @@ static void clarett_hw_teardown(struct clarett *c)
 	 * finds the mailbox refusing, as irq_ready is now clear — harmless).
 	 */
 	cancel_work_sync(&c->notify_work);
-	/* notify_work may have queued one */
-	cancel_delayed_work_sync(&c->follow_work);
 
 	/*
 	 * Taking each lock waits out whoever holds it: an in-flight TX-ring
@@ -575,10 +541,7 @@ static void clarett_card_free(struct snd_card *card)
 	WRITE_ONCE(c->ctl_ready, false);
 	cancel_delayed_work_sync(&c->resume_work);
 	cancel_work_sync(&c->recover_work);
-	/* nothing to flush to: the device is gone */
-	cancel_delayed_work_sync(&c->save_work);
 	cancel_work_sync(&c->notify_work);
-	cancel_delayed_work_sync(&c->follow_work);
 	clarett_midi_stop(c);
 	/*
 	 * Last, because notify_work is what re-arms it: the debounced hwdep
@@ -627,8 +590,6 @@ static void clarett_init_state(struct clarett *c, struct snd_card *card,
 	init_completion(&c->mbox_landed);
 	init_completion(&c->addr_acked);
 	INIT_WORK(&c->notify_work, clarett_notify_work);
-	INIT_DELAYED_WORK(&c->save_work, clarett_save_work);
-	INIT_DELAYED_WORK(&c->follow_work, clarett_follow_work);
 	INIT_DELAYED_WORK(&c->resume_work, clarett_resume_work);
 	INIT_WORK(&c->recover_work, clarett_recover_work);
 	atomic_set(&c->notify_bits, 0);
@@ -754,7 +715,7 @@ static int clarett_identify(struct clarett *c)
 static int clarett_setup_model(struct clarett *c)
 {
 	struct pci_dev *pci = c->pci;
-	int err, seeded;
+	int seeded;
 	u8 r[4];
 
 	/*
@@ -770,28 +731,10 @@ static int clarett_setup_model(struct clarett *c)
 	c->tx_slot = clarett_tx_frag_bytes(c->playback_ch);
 	c->tx_slot = roundup_pow_of_two(c->tx_slot);
 
-	/*
-	 * Seed the shadow from the device so the enable-byte RMW below is safe.
-	 * Best-effort: if it fails we skip the enable writes.
-	 */
+	/* for the firmware versions in the probe line; best-effort */
 	seeded = clarett_seed_shadow(c);
 	if (seeded)
-		dev_warn(&pci->dev,
-			 "config shadow seed failed (%d); leaving hardware mute/dim enables untouched\n",
-			 seeded);
-
-	/*
-	 * Make Mute/Dim affect Monitor Out 1-2 (the per-output enable bits);
-	 * needed whoever drives the Mute/Dim bytes. Only with a seeded shadow,
-	 * for a correct read-modify-write.
-	 */
-	if (!seeded) {
-		err = clarett_enable_monitor_hw_controls(c);
-		if (err)
-			dev_warn(&pci->dev,
-				 "could not enable monitor hardware mute/dim (%d)\n",
-				 err);
-	}
+		dev_warn(&pci->dev, "config read failed (%d)\n", seeded);
 
 	/*
 	 * Seed the published sample rate from the device, which keeps its rate
@@ -835,8 +778,6 @@ static bool clarett_create_interfaces(struct clarett *c)
 
 	/* controls exist; the ISR notify path may fire */
 	WRITE_ONCE(c->ctl_ready, true);
-	/* sync the stored SW gains of HW outputs to the knob */
-	clarett_schedule_follow(c);
 
 	/* PCM */
 	err = clarett_create_pcm(c);
@@ -1083,7 +1024,6 @@ static void clarett_remove(struct pci_dev *pci)
 	WRITE_ONCE(c->ctl_ready, false); /* no new notify work from the ISR */
 	cancel_delayed_work_sync(&c->resume_work);
 	cancel_work_sync(&c->recover_work);
-	cancel_delayed_work_sync(&c->follow_work);
 	clarett_engine_stop(c);
 
 	/*
@@ -1118,14 +1058,7 @@ static void clarett_shutdown(struct pci_dev *pci)
 	WRITE_ONCE(c->ctl_ready, false);
 	cancel_delayed_work_sync(&c->resume_work);
 	cancel_work_sync(&c->recover_work);
-	cancel_delayed_work_sync(&c->follow_work);
 	clarett_hwdep_free(c); /* no-op unless the hwdep path armed the relay */
-	/*
-	 * Persist a just-made change before the reboot tears the device down
-	 * (mailbox still up).
-	 */
-	if (cancel_delayed_work_sync(&c->save_work))
-		clarett_data_cmd(c, FCP_ACTIVATE_PERSIST);
 	clarett_engine_stop(c);
 	writel(0, c->bar0 + REG_IRQ0_ENABLE);
 	clarett_quiesce_dma(pci, c->bar0);

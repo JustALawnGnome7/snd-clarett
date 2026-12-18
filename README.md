@@ -35,6 +35,10 @@ the mixer, routing, preamp and metering controls are created in userspace.
 Use those branches: the Clarett support in `fcp-server` and `alsa-scarlett-gui` is not yet in
 Geoffrey Bennett's upstream projects. The `fcp-support` branch also carries the per-model
 Clarett and Red **device maps** that `fcp-server` needs, and installs them with the rest of it.
+**Update `fcp-server` with this driver:** saving settings to the unit's flash, the knob follow and
+the 8PreX's Meter Source tables are `fcp-server`'s, not the driver's. An older `fcp-server` still
+runs, but its changes are lost at the next power-off, faders on outputs under the front-panel knob
+show stale values, and the 8PreX's meter bridge no longer follows Meter Source.
 
 Without the userspace pieces the driver still provides audio and MIDI; only the mixer controls
 are missing.
@@ -229,8 +233,9 @@ If you use `amidi` to check MIDI input, pass `-a` and `-c`. Without them it disc
 ## Settings persistence
 
 The device **owns its settings**: they live in its own NVRAM and survive power cycles, reboots
-and moving to another host. The driver commits every control change to that NVRAM a couple of
-seconds after the last change.
+and moving to another host. `fcp-server` saves to that NVRAM a couple of seconds after the last
+change a client makes, using the save command its device map names; an `fcp-server` whose maps
+lack it leaves changes in effect only until the unit is powered off.
 
 Because the device restores its own state, **disable `alsactl` restore for this card**, or it
 overwrites that state with an older snapshot on every load. If no other card on the system

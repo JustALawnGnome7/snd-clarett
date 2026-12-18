@@ -43,10 +43,7 @@ static void clarett_quiesce(struct clarett *c)
 	snd_power_sync_ref(c->card);
 
 	WRITE_ONCE(c->ctl_ready, false); /* no new notify work from the ISR */
-	cancel_delayed_work_sync(&c->follow_work);
 	cancel_work_sync(&c->notify_work);
-	if (cancel_delayed_work_sync(&c->save_work))
-		clarett_data_cmd(c, FCP_ACTIVATE_PERSIST);
 	clarett_midi_suspend(c);
 	clarett_pcm_suspend(c);
 
@@ -92,7 +89,6 @@ static int clarett_suspend(struct device *dev)
 static void clarett_reattach(struct clarett *c, const char *why)
 {
 	struct pci_dev *pci = c->pci;
-	int err;
 
 	if (!pci_device_is_present(pci) || readl(c->bar0 + REG_CAPS) == ~0u) {
 		dev_warn(&pci->dev,
@@ -107,21 +103,9 @@ static void clarett_reattach(struct clarett *c, const char *why)
 	c->mbox_wedged = false;
 	clarett_hw_init(c);
 
-	err = clarett_seed_shadow(c);
-	if (err) {
-		dev_warn(&pci->dev, "%s: config shadow seed failed (%d)\n",
-			 why, err);
-	} else {
-		err = clarett_enable_monitor_hw_controls(c);
-		if (err)
-			dev_warn(&pci->dev,
-				 "%s: could not enable monitor hardware mute/dim (%d)\n",
-				 why, err);
-	}
 	clarett_pcm_resume(c);
 
 	WRITE_ONCE(c->ctl_ready, true);
-	clarett_schedule_follow(c);
 	clarett_hwdep_notify(c, ~0u);
 	clarett_midi_resume(c);
 out:

@@ -9,7 +9,6 @@
 #define CLARETT_H
 
 #include <linux/types.h>
-#include <linux/bitmap.h>	/* DECLARE_BITMAP — shadow_known */
 #include <linux/mutex.h>
 #include <linux/spinlock.h>	/* spinlock_t — interrupt sweep, MIDI RX */
 #include <linux/ktime.h>	/* ktime_t — interrupt sweep telemetry */
@@ -321,54 +320,6 @@ struct snd_rawmidi_substream;
 /* bit30 — temperature (8Line and 16Line) */
 #define NOTIFY_EV_RED_TEMPERATURE    0x40000000u
 
-/* Monitoring config region re-read on a notification. */
-#define MONITOR_CFG_OFFSET       24
-/* 24..115: the Clarett's gains, HW bits and knob */
-#define MONITOR_CFG_LEN          92
-/* the front-panel knob's level; read-only reflection */
-#define MONITOR_VOLUME_OFFSET    112
-
-/*
- * DATA_CMD{5}: persist the app config to flash, issued alone. A control commit
- * (DATA_CMD{activate}) applies a change live but not across a power cycle.
- * Issued on a debounce (CLARETT_SAVE_DELAY_MS), to spare the flash.
- */
-#define FCP_ACTIVATE_PERSIST     5
-
-/*
- * Per-output "follow the monitor section" enable bits (command 3): the global
- * Mute (24) / Dim (28) affect only an output whose bit is set. The driver sets
- * the two monitor outputs' bits at probe, as the USB unit behaves. One bit per
- * output, so they are read-modify-written from the seeded shadow
- * (clarett_seed_shadow).
- *   byte 72: enable-hardware-mute (Monitor Out 1 = bit0, Monitor Out 2 = bit1)
- *   byte 73: enable-hardware-dim  (Monitor Out 1 = bit2, Monitor Out 2 = bit3)
- */
-#define HWEN_ACTIVATE            3
-/* enable-hardware-gain (SW/HW) base; byte 52+(out/2)*4, bit out%2 */
-#define HWEN_GAIN_OFFSET         52
-/* DATA_CMD code committing an output gain byte (out_gains[].offset) */
-#define OUT_GAIN_ACTIVATE        1
-#define HWEN_MUTE_OFFSET         72
-#define HWEN_DIM_OFFSET          73
-/* Monitor Out 1-2 mute enables */
-#define HWEN_MONITOR_MUTE_MASK   0x03
-/* Monitor Out 1-2 dim enables */
-#define HWEN_MONITOR_DIM_MASK    0x0c
-
-/*
- * Hardware-meter source select (@184, DATA_CMD activate 8) + the per-band
- * channel index tables written alongside it (@136 / @146 / @156 for single /
- * double / quad speed, 10 bytes each). Enum is a bitmask value: Analogue=1 /
- * S/PDIF=2 / ADAT1=4 / ADAT2=8.
- */
-#define METER_SOURCE_OFFSET      184
-#define METER_SOURCE_ACTIVATE    8
-#define METER_TABLE_L_OFFSET     136
-#define METER_TABLE_M_OFFSET     146
-#define METER_TABLE_H_OFFSET     156
-#define METER_TABLE_LEN          10
-
 /*
  * Unit identity. BAR0 0x010/0x014 and the header at 0x8000 read the same
  * placeholder words on every unit (a "serial" 0x000012345678abcd and two
@@ -409,17 +360,10 @@ struct snd_rawmidi_substream;
 #define CLARETT_METER_CACHE_MS   40
 
 /*
- * Debounced flash persist: one DATA_CMD{PERSIST} this many ms after the last
- * control change, as scarlett2's 2 s save debounce. See clarett_save_work().
- */
-#define CLARETT_SAVE_DELAY_MS    2000
-
-/*
- * Minimum gap between notification wakes to fcp-server, and the delay before
- * the knob follow. Each wake costs fcp-server a re-read of every notifiable
- * control the event matches. A turning monitor knob raises its event dozens of
- * times a second; 50 ms collapses that to one re-read per 50 ms, which still
- * tracks the knob smoothly.
+ * Minimum gap between notification wakes to fcp-server. Each wake costs
+ * fcp-server a re-read of every notifiable control the event matches. A turning
+ * monitor knob raises its event dozens of times a second; 50 ms collapses that
+ * to one re-read per 50 ms, which still tracks the knob smoothly.
  */
 #define CLARETT_NOTIFY_MS        50
 
@@ -594,11 +538,6 @@ struct snd_rawmidi_substream;
  * the model is detected from the device's MODEL_ID answer, or its stream
  * geometry (clarett_detect_model).
  */
-struct clarett_out_gain {
-	const char *name;	/* ALSA control name prefix, e.g. "Monitor 1" */
-	u8 offset;		/* config-space byte offset (SET_DATA target) */
-};
-
 /*
  * One selectable clock source: the enum value SET_CLOCK carries, and the label
  * the "Clock Source" ALSA control shows. The device lists its own
@@ -625,8 +564,6 @@ struct clarett_model {
 	const char *slug;
 
 	/* control plane */
-	const struct clarett_out_gain *out_gains;
-	int n_out_gains;
 	/*
 	 * DIN MIDI jacks. Every Clarett has them; the Red range has none,
 	 * although the Red's register UART answers like a Clarett's. The
@@ -660,12 +597,6 @@ struct clarett_model {
 	 */
 	u8 id_family;
 	u8 id_model;
-	/*
-	 * Hardware-meter source selector (8PreX only; others have one or no
-	 * source).
-	 */
-	const struct clarett_meter_source *meter_sources;
-	int n_meter_sources;
 
 	/*
 	 * The stream geometry this model reports (STREAM_INFO band 0). Used
@@ -751,8 +682,6 @@ struct clarett_model {
  * far longer than any other command, and has outlasted the normal 100 ms.
  */
 #define CLARETT_FLASH_TIMEOUT_MS 2000
-/* clarett_set_data single-write cap (small configs) */
-#define CLARETT_MAX_PAYLOAD      64
 /*
  * Mailbox payload limit, request and reply alike: the fw-info word at 0x8010
  * reads 0x400. A GET_DATA asking for 1025 bytes comes back with 1024; from
@@ -763,18 +692,6 @@ struct clarett_model {
 #define CLARETT_MBOX_DATA_MAX    1024
 /* shadow of the device config/app space */
 #define CLARETT_CONFIG_SIZE      256
-
-/*
- * A hardware-meter source option: its device value and the three per-band
- * channel-index tables the host writes (@136/146/156) when selecting it,
- * alongside SET_DATA{184}=value + DATA_CMD{8}. The selector control is
- * fcp-server's; clarett_meter_source_follow() writes the tables.
- */
-struct clarett_meter_source {
-	const char *name;
-	u8 value;      /* Analogue=1 / S/PDIF=2 / ADAT1=4 / ADAT2=8 */
-	u8 tbl[3][10]; /* meters-l, meters-m, meters-h (per sample-rate band) */
-};
 
 /* meter level range 0..4095 (matches scarlett2) */
 #define CLARETT_METER_MAX        4095
@@ -951,8 +868,6 @@ struct clarett {
 	int n_vec;
 	struct clarett_irqctx irq_ctx[CLARETT_NUM_VECTORS];
 	struct work_struct notify_work;
-	/* debounced DATA_CMD{PERSIST}; see CLARETT_SAVE_DELAY_MS */
-	struct delayed_work save_work;
 	atomic_t notify_bits;
 	/* by the vec0 ISR on 0x400 bit0 (request accepted), in flight */
 	struct completion mbox_accepted;
@@ -995,8 +910,6 @@ struct clarett {
 	 */
 	atomic_t cmd_inflight;
 
-	/* the knob follow, run on an event (clarett_schedule_follow) */
-	struct delayed_work follow_work;
 	/* system resume: re-attach after the host is awake */
 	struct delayed_work resume_work;
 	/*
@@ -1291,20 +1204,10 @@ struct clarett {
 	spinlock_t midi_rx_lock;
 
 	/*
-	 * Write-through shadow of the config space, seeded from the device at
-	 * probe, so the probe-time enable-bit writes can read-modify-write
-	 * correctly.
+	 * The head of the config space, read at probe for the firmware versions
+	 * the probe line prints (clarett_seed_shadow).
 	 */
 	u8 shadow[CLARETT_CONFIG_SIZE];
-	/*
-	 * Per-byte "the shadow is known to match hardware" flags. A shadow byte
-	 * is only authoritative once we've written it (write-through) or seeded
-	 * it from the device. A skip-if-unchanged optimisation is sound ONLY
-	 * for known bytes: for bytes the device does not report back (preamp
-	 * Mode@166/Air@174) the shadow stays 0, and skipping "set to 0" would
-	 * silently drop a real change.
-	 */
-	DECLARE_BITMAP(shadow_known, CLARETT_CONFIG_SIZE);
 };
 
 static inline void clarett_put_le32(u8 *p, u32 v)
@@ -1636,34 +1539,19 @@ int clarett_fcp_read(struct clarett *c, u32 opcode, const u8 *req, u16 req_len,
 int clarett_hwdep_init(struct clarett *c);
 /* relay a device notification to fcp-server */
 void clarett_hwdep_notify(struct clarett *c, u32 ev);
+/* the relay's worker, queued by the ISR */
+void clarett_notify_work(struct work_struct *work);
 /* stop the relay before c is freed (UAF guard) */
 void clarett_hwdep_free(struct clarett *c);
 /* free the Level Meter buffers, with the card */
 void clarett_hwdep_free_meters(struct clarett *c);
-int clarett_set_data(struct clarett *c, u32 offset, u32 len, const u8 *val);
-int clarett_data_cmd(struct clarett *c, u32 activate);
-int clarett_write_u8(struct clarett *c, u32 offset, u8 val, u32 activate);
-int clarett_write_u8_nosave(struct clarett *c, u32 offset, u8 val,
-			    u32 activate);
-/*
- * Schedule the debounced NVRAM commit (DATA_CMD{PERSIST}) so a control change
- * survives a power cycle. Called from the in-kernel write path and from the
- * hwdep relay when fcp-server commits a config change; gated on ctl_ready. See
- * the definition.
- */
-void clarett_schedule_persist(struct clarett *c);
 
 /* BAR0 access wrappers. */
 void clarett_wl(struct clarett *c, u32 off, u32 val);
 u32 clarett_rl(struct clarett *c, u32 off);
 
-int clarett_write_bits(struct clarett *c, u32 offset, u8 mask, u8 val,
-		       u32 activate);
-
 /* main.c — the attach sequence, repeated on resume */
 void clarett_hw_init(struct clarett *c);
-int clarett_seed_shadow(struct clarett *c);
-int clarett_enable_monitor_hw_controls(struct clarett *c);
 
 /* models.c */
 /* the id_table's placeholder until clarett_detect_model() answers */
@@ -1691,17 +1579,6 @@ void clarett_engine_irq_period(struct clarett *c, u32 c2);
 u32 clarett_irq_sweep(struct clarett *c, bool full);
 void clarett_quiesce_dma(struct pci_dev *pci, void __iomem *bar0);
 
-/* follow.c */
-void clarett_save_work(struct work_struct *work);
-void clarett_notify_work(struct work_struct *work);
-void clarett_follow_work(struct work_struct *work);
-/*
- * Write the selected meter source's per-band channel tables (@136/146/156) and
- * commit; see the definition. Called from the hwdep CMD path when fcp-server
- * writes the selector byte @184.
- */
-void clarett_meter_source_follow(struct clarett *c, u8 source);
-void clarett_schedule_follow(struct clarett *c);
 
 /* pm.c */
 extern const struct dev_pm_ops clarett_pm;

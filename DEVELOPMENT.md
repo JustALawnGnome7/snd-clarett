@@ -19,10 +19,9 @@ MIDI, the sample clock (the `Clock Source` control), and model detection.
 | `clarett_main.c` | PCI probe and removal, the attach sequence, IRQs, the serial sysfs file |
 | `clarett_models.c` | The per-model table and model detection |
 | `clarett_engine.c` | The data-plane engine (arm/run/stop), the stream's IRQ thread and backstop |
-| `clarett_follow.c` | Deferred workers: settings persist, notification relay, front-panel follow |
 | `clarett_pm.c` | System sleep (suspend/resume) |
 | `clarett_mailbox.c` | FCP command transport over BAR0 |
-| `clarett_hwdep.c` | The FCP hwdep ABI consumed by `fcp-server` |
+| `clarett_hwdep.c` | The FCP hwdep ABI consumed by `fcp-server`, and the notification relay |
 | `clarett_pcm.c` | Capture/playback PCM on the descriptor-ring engine, `Clock Source` |
 | `clarett_midi.c` | DIN MIDI rawmidi |
 | `clarett_fcp_uapi.h` | The hwdep ioctl ABI (uapi, `Linux-syscall-note`) |
@@ -81,8 +80,6 @@ bits pending". MSI is required: probe fails if the vectors cannot be allocated o
   control being moved continuously would never fire.
 - **The relay runs while streaming too.** An audio period raises no event bit, so a stream adds no
   relays. Every front-panel control tried on the Clarett and Red units raises an event.
-- **The knob follow runs on events:** a relayed monitor or dim/mute event, the card coming up, and
-  `fcp-server` committing a SW/HW switch (which the device does not announce).
 
 The device needs no host heartbeat: left with no host traffic for minutes, it still answers and
 control writes still take effect. The `Level Meter` control reads the meters on demand, so an idle
@@ -95,24 +92,15 @@ device-provided map path yields nothing. The maps are authored instead (`fcp-ser
 clarett-sre project), keyed on the model slug the driver publishes (see below). They currently need
 local `fcp-server` patches, listed in that directory's README.
 
-### Things the driver does to the device's config
+### The device's config is fcp-server's
 
-- **At probe it force-enables hardware Mute/Dim for Monitor Out 1-2** (bytes 72/73, command 3) so the
-  global `Mute`/`Dim` act on those outputs — the master flag (offset 24/28) does nothing unless an
-  output opts in via its enable bit. The remaining per-output
-  mute/dim enables are not exposed. There is no per-output mute on this hardware.
-- **It keeps the software gain of a hardware-controlled output in step with the knob.** An output whose volume is set to HW ignores its stored software gain, and the
-  device never mirrors the knob back into it — so the GUI fader would not follow, and switching the
-  output back to SW would jump to a stale value. On each monitor or dim/mute event the driver writes
-  the knob position (byte 112) into the software gain of each HW-controlled output. These writes are
-  change-gated and are not persisted to NVRAM.
-- **It persists changes, debounced.** Each control commits live (`DATA_CMD{activate}`), and
-  `CLARETT_SAVE_DELAY_MS` (2 s) after the last change a single `DATA_CMD{FCP_ACTIVATE_PERSIST}`
-  writes the config to NVRAM, coalescing a burst such as a volume drag into one flash write. A
-  pending save is flushed at unload.
-- A small write-through shadow of the config space (`clarett_set_data()`) exists so the probe-time
-  monitor-enable write can read-modify-write correctly. It is seeded at probe with
-  `GET_DATA(24, 92)`; nothing reads it for display.
+The driver writes nothing to the device's config. `fcp-server`, driven by its device maps, does
+it all: an output under hardware (knob) control showing the knob, and on the Thunderbolt Claretts
+taking the knob's value into its own gain; each output's front-panel Mute/Dim enables (bytes 72-74,
+command 3), set and cleared with its SW/HW switch, without which the global Mute (24) and Dim (28)
+act on no output; the 8PreX's per-band meter tables written with its Meter Source; and the flash
+save, a couple of seconds after a client's last change. The driver relays the device's
+notifications, and at probe reads the head of the config space for the firmware versions it prints.
 
 ## Probe and model detection
 
@@ -335,7 +323,7 @@ Suspend to idle, suspend to RAM and hibernation are supported (`clarett_suspend(
 host's side of the session is redone:
 
 - **Suspend** marks the card suspended (hwdep and control calls wait), stops the driver's work items,
-  flushes a pending settings save, parks MIDI output (clearing its interrupt enable), tears the
+  parks MIDI output (clearing its interrupt enable), tears the
   stream engine down and silences the playback ring, then masks the interrupts and drops the device's DMA registration and
   bus mastering, as unload does. ALSA has already suspended any running stream by then.
 - **The device goes to D3hot**, left to the PCI core, and keeps its state there (No_Soft_Reset). The
@@ -345,9 +333,8 @@ host's side of the session is redone:
 - **Resume** schedules the re-attach to run a second later, once the host is awake, rather than
   touching a device whose Thunderbolt link is still coming back. The card stays suspended until it
   finishes: the attach again (response address, acknowledgement wait) with the mailbox sequence at 0,
-  a fresh shadow seed, the monitor Mute/Dim enables, the Clock Source, and a notification that makes
-  `fcp-server` re-read every control in case the front panel moved meanwhile. A unit that is gone is
-  left for the hotplug removal.
+  the Clock Source, and a notification that makes `fcp-server` re-read every control in case the
+  front panel moved meanwhile. A unit that is gone is left for the hotplug removal.
 - **Streams are not resumed in place** (no `SNDRV_PCM_INFO_RESUME`): an app re-prepares after resume,
   and the first prepare arms the engine again, as `aplay`, `arecord` and PipeWire all do.
 - **MIDI input is muted from suspend until the re-attach has finished.** After a sleep the unit's
@@ -397,7 +384,7 @@ reads flash on the attach path.
   backstop found. Also a one-off `stream-cause:` line per stream if the `0x100` summary ever shows
   a bit whose meaning is not established. Silence during playback is the healthy state.
 - **warn** — degraded but working: a short MSI vector count, a subsystem that failed to register, a
-  config-shadow seed failure, a transiently unreachable link, and a stream whose engine raised no
+  config read failure, a transiently unreachable link, and a stream whose engine raised no
   period at all (`stream engine raised no period`: armed, but moving no audio). The driver then
   resets the device once the stream has closed (`device reset`), at most once every 30 s; if a
   stream after that raises none either, or the reset fails, a power cycle of the unit clears it.

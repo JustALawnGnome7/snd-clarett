@@ -12,20 +12,9 @@
 #include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/string.h>
-#include <linux/version.h>
 #include <linux/workqueue.h>
 #include "clarett.h"
 
-/*
- * system_wq is deprecated from 6.17, which warns on first use and points at the
- * unbound system_dfl_wq. The deferred flash save has no CPU affinity to keep,
- * so it belongs there.
- */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
-#define CLARETT_SAVE_WQ	system_dfl_wq
-#else
-#define CLARETT_SAVE_WQ	system_unbound_wq
-#endif
 
 /*
  * A command completes on the device's own 0x400 phase bits, delivered by the
@@ -555,111 +544,4 @@ int clarett_fcp_read(struct clarett *c, u32 opcode, const u8 *req, u16 req_len,
 {
 	return __clarett_fcp(c, opcode, req, req_len, resp, resp_len,
 			     size, status);
-}
-
-/* SET_DATA: write `len` bytes into the config space at `offset`. */
-int clarett_set_data(struct clarett *c, u32 offset, u32 len, const u8 *val)
-{
-	u8 buf[8 + CLARETT_MAX_PAYLOAD];
-
-	if (len > CLARETT_MAX_PAYLOAD)
-		return -EINVAL;
-	clarett_put_le32(buf, offset);
-	clarett_put_le32(buf + 4, len);
-	memcpy(buf + 8, val, len);
-	return clarett_fcp(c, FCP_SET_DATA, buf, 8 + len);
-}
-
-/*
- * DATA_CMD: commit a preceding SET_DATA (activate == the control's command
- * number).
- */
-int clarett_data_cmd(struct clarett *c, u32 activate)
-{
-	u8 buf[4];
-
-	clarett_put_le32(buf, activate);
-	return clarett_fcp(c, FCP_DATA_CMD, buf, 4);
-}
-
-/*
- * Schedule the debounced NVRAM commit (DATA_CMD{FCP_ACTIVATE_PERSIST}) so a
- * config change survives a power cycle: a burst (a slider drag) becomes one
- * save CLARETT_SAVE_DELAY_MS after the LAST change. Gated on ctl_ready, so the
- * probe-time monitor-enable write does not commit flash on every load. Called
- * from the in-kernel write path and from the hwdep relay when fcp-server
- * commits a change (clarett_hwdep_cmd): the device persists some config by
- * itself (routing) but not the rest (output gains, S/PDIF source).
- */
-void clarett_schedule_persist(struct clarett *c)
-{
-	if (READ_ONCE(c->ctl_ready))
-		mod_delayed_work(CLARETT_SAVE_WQ, &c->save_work,
-				 msecs_to_jiffies(CLARETT_SAVE_DELAY_MS));
-}
-
-/*
- * Write one config byte and commit it. DATA_CMD{activate} applies the change
- * live but not across a power cycle; persisting is a separate debounced
- * DATA_CMD{FCP_ACTIVATE_PERSIST}.
- */
-static int __clarett_write_u8(struct clarett *c, u32 offset, u8 val,
-			      u32 activate, bool save)
-{
-	int err;
-
-	if (offset >= CLARETT_CONFIG_SIZE)
-		return -EINVAL;
-
-	err = clarett_set_data(c, offset, 1, &val);
-	if (err)
-		return err;
-	err = clarett_data_cmd(c, activate);
-	if (err)
-		return err;
-
-	c->shadow[offset] = val;
-	/* write-through: the shadow now matches hardware */
-	set_bit(offset, c->shadow_known);
-
-	/* nosave writes are mirrors, not user intent, and skip the persist */
-	if (save)
-		clarett_schedule_persist(c);
-	return 0;
-}
-
-int clarett_write_u8(struct clarett *c, u32 offset, u8 val, u32 activate)
-{
-	return __clarett_write_u8(c, offset, val, activate, true);
-}
-
-/*
- * As clarett_write_u8, but without the NVRAM save: for bytes the driver keeps
- * as a mirror of other state (the knob-following SW gains,
- * clarett_hw_gain_follow), which would otherwise commit flash on every knob
- * movement.
- */
-int clarett_write_u8_nosave(struct clarett *c, u32 offset, u8 val, u32 activate)
-{
-	return __clarett_write_u8(c, offset, val, activate, false);
-}
-
-/*
- * Read-modify-write the `mask` bits of a shared config byte to the value in
- * `val`, then commit. Used for the command-3 enable bytes (72/73) that pack one
- * bit per output: the shadow MUST have been seeded from the device first
- * (clarett_seed_shadow) so the other outputs' bits survive.
- */
-int clarett_write_bits(struct clarett *c, u32 offset, u8 mask, u8 val,
-		       u32 activate)
-{
-	u8 updated;
-
-	if (offset >= CLARETT_CONFIG_SIZE)
-		return -EINVAL;
-
-	updated = (c->shadow[offset] & ~mask) | (val & mask);
-	if (updated == c->shadow[offset])
-		return 0;
-	return clarett_write_u8(c, offset, updated, activate);
 }
