@@ -552,20 +552,6 @@ static void clarett_card_free(struct snd_card *card)
 	clarett_put_slot(c->card_slot);
 }
 
-/*
- * /proc/asound/cardN/clarett: the model's name and the current sample rate,
- * which fcp-server reads to pick the meter layout for the speed. The
- * machine-readable model key is the card's "Clarett:<slug>" component.
- */
-static void clarett_proc_read(struct snd_info_entry *entry,
-			      struct snd_info_buffer *buf)
-{
-	struct clarett *c = entry->private_data;
-
-	snd_iprintf(buf, "model: %s\n", c->model->name);
-	snd_iprintf(buf, "rate: %u\n", READ_ONCE(c->cur_rate));
-}
-
 /* The software state probe needs before it touches the device. */
 static void clarett_init_state(struct clarett *c, struct snd_card *card,
 			       struct pci_dev *pci,
@@ -575,10 +561,11 @@ static void clarett_init_state(struct clarett *c, struct snd_card *card,
 	c->pci = pci;
 	c->clock_src = CLARETT_CLOCK_INTERNAL;
 	/*
-	 * The whole line shares the PCI id, so the id_table's model is a
+	 * The whole line shares the PCI id, so the id_table's family is a
 	 * placeholder until clarett_identify(). Size nothing from it before.
 	 */
-	c->model = (const struct clarett_model *)ent->driver_data;
+	c->family = (const struct clarett_family *)ent->driver_data;
+	c->name = c->family->name;
 	mutex_init(&c->mbox_lock);
 	mutex_init(&c->hwdep_lock);
 	mutex_init(&c->pcm_lock);
@@ -649,7 +636,7 @@ static int clarett_identify(struct clarett *c)
 {
 	struct pci_dev *pci = c->pci;
 	bool collapsed = false;
-	const struct clarett_model *det;
+	const struct clarett_family *det;
 	unsigned long deadline =
 		jiffies + msecs_to_jiffies(CLARETT_READY_TIMEOUT_MS);
 	int tries = 0;
@@ -698,7 +685,7 @@ static int clarett_identify(struct clarett *c)
 			"unusable stream geometry — refusing to register; see the values logged above.\n");
 		return -ENODEV;
 	}
-	c->model = det;
+	c->family = det;
 	clarett_log_ident(c);
 	clarett_read_rx_live(c);
 	clarett_read_clock_srcs(c);
@@ -737,11 +724,11 @@ static int clarett_setup_model(struct clarett *c)
 		dev_warn(&pci->dev, "config read failed (%d)\n", seeded);
 
 	/*
-	 * Seed the published sample rate from the device, which keeps its rate
-	 * across driver reloads, so /proc/asound/cardN/clarett is right before
-	 * anything streams. The CONFIGURED rate, not the measured one: on an
-	 * external source with nothing locked, FCP_SYNC_RATE reports 192000
-	 * while the routing and meter tables follow the configured rate.
+	 * Seed the sample rate from the device, which keeps its rate across
+	 * driver reloads, so a Clock Source change before anything streams
+	 * re-sends the right one. The CONFIGURED rate, not the measured one:
+	 * on an external source with nothing locked, FCP_SYNC_RATE reports
+	 * 192000 while the routing and meter tables follow the configured rate.
 	 */
 	if (!clarett_fcp_cmd(c, FCP_SYNC_RATE_CFG, NULL, 0, r, sizeof(r)))
 		WRITE_ONCE(c->cur_rate, clarett_get_le32(r));
@@ -848,26 +835,19 @@ static int clarett_name_card(struct clarett *c)
 	 * snd-usb-audio's naming: the brand-free product name as the shortname
 	 * (api.alsa.card.name), the manufacturer only in the longname.
 	 */
-	snprintf(card->shortname, sizeof(card->shortname), "%s",
-		 c->model->name);
+	snprintf(card->shortname, sizeof(card->shortname), "%s", c->name);
 	snprintf(card->longname, sizeof(card->longname), "Focusrite %s at %s",
-		 c->model->name, pci_name(c->pci));
+		 c->name, pci_name(c->pci));
 
+	if (!c->id_ok)
+		return 0;
 	/*
-	 * The model slug, in the card's components string
-	 * ("Clarett:clarett-8prex"), where snd-usb-audio puts a USB card's
-	 * "USB<vid>:<pid>": readable through the control API
+	 * The device's own MODEL_ID answer, in the card's components string
+	 * where snd-usb-audio puts a USB card's "USB<vid>:<pid>"
+	 * ("FCP0001:0002" on an 8PreX): readable through the control API
 	 * (snd_ctl_card_info_get_components(), `alsactl info`) and by UCM as
-	 * ${CardComponents}. fcp-server keys its per-model maps on it.
-	 */
-	snprintf(comp, sizeof(comp), "Clarett:%s", c->model->slug);
-	err = snd_component_add(card, comp);
-	if (err < 0 || !c->id_ok)
-		return err;
-	/*
-	 * The device's own MODEL_ID answer, in snd-usb-audio's "USB<vid>:<pid>"
-	 * shape ("FCP0001:0002" on an 8PreX): what the unit reports, whichever
-	 * model entry the driver picked. Absent if the unit did not answer.
+	 * ${CardComponents}. fcp-server keys its per-model maps on it. Absent
+	 * if the unit did not answer.
 	 */
 	snprintf(comp, sizeof(comp), "FCP%04x:%04x", c->id_family,
 		 c->id_model);
@@ -914,15 +894,15 @@ static void clarett_log_summary(struct clarett *c, int seeded, bool pcm_ok)
 		scnprintf(fw, sizeof(fw), "App %u, FPGA %u",
 			  clarett_get_le32(s + APPSPACE_FW_APP),
 			  clarett_get_le32(s + APPSPACE_FW_FPGA) & 0xffff);
-		if (c->model->fw_front) {
+		if (c->family->fw_front) {
 			size_t len = strlen(fw);
 
 			scnprintf(fw + len, sizeof(fw) - len, ", Front %u",
 				  clarett_get_le32(s + APPSPACE_FW_FRONT));
 		}
-		dev_info(&pci->dev, "%s: %s; %s\n", c->model->name, fw, feat);
+		dev_info(&pci->dev, "%s: %s; %s\n", c->name, fw, feat);
 	} else {
-		dev_info(&pci->dev, "%s: %s\n", c->model->name, feat);
+		dev_info(&pci->dev, "%s: %s\n", c->name, feat);
 	}
 }
 
@@ -982,14 +962,6 @@ static int clarett_probe(struct pci_dev *pci, const struct pci_device_id *ent)
 	err = clarett_name_card(c);
 	if (err < 0)
 		goto err_free;
-
-	/*
-	 * /proc/asound/cardN/clarett (clarett_proc_read). Not fatal: a failure
-	 * only costs fcp-server its per-rate meter layout.
-	 */
-	if (snd_card_ro_proc_new(card, "clarett", c, clarett_proc_read))
-		dev_warn(&pci->dev,
-			 "could not create /proc/asound/.../clarett model entry\n");
 
 	err = snd_card_register(card);
 	if (err)
@@ -1066,7 +1038,7 @@ static void clarett_shutdown(struct pci_dev *pci)
 
 static const struct pci_device_id clarett_ids[] = {
 	{ PCI_DEVICE(PCI_VENDOR_FOCUSRITE, PCI_DEVICE_CLARETT),
-	  .driver_data = (kernel_ulong_t)&clarett_2pre },
+	  .driver_data = (kernel_ulong_t)&clarett_family_clarett },
 	{ }
 };
 MODULE_DEVICE_TABLE(pci, clarett_ids);

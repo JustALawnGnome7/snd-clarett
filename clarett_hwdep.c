@@ -608,7 +608,7 @@ static int clarett_hwdep_ioctl(struct snd_hwdep *hw, struct file *file,
  * bitmask, and it re-reads every control whose devmap "notify-client" mask
  * intersects it. The USB device delivers that bitmask in its interrupt message;
  * this one carries it in the event bits of 0x400 (ev, phase bits removed), so a
- * model whose maps are written against them (clarett_model.notify_word) gets
+ * family whose maps are written against them (clarett_family.notify_word) gets
  * them as is, and any other an all-categories wildcard (~0).
  */
 /*
@@ -637,7 +637,7 @@ void clarett_hwdep_notify(struct clarett *c, u32 ev)
 	 */
 	if (!c->hwdep_ready)
 		return;
-	if (c->model->notify_word) {
+	if (c->family->notify_word) {
 		ev &= NOTIFY_EVENT_MASK;
 		if (!ev)
 			return;

@@ -1104,7 +1104,6 @@ static void clarett_stream_handshake(struct clarett *c, unsigned int rate)
 
 	if (!rate)
 		rate = CLARETT_DEFAULT_RATE;
-	/* published at /proc/asound/cardN/clarett */
 	WRITE_ONCE(c->cur_rate, rate);
 	clarett_put_le32(clk,     rate);
 	clarett_put_le32(clk + 4, clk_src);
@@ -1486,7 +1485,7 @@ int clarett_create_pcm(struct clarett *c)
 	int err;
 
 	/* 1 playback, 1 capture */
-	err = snd_pcm_new(c->card, c->model->name, 0, 1, 1, &pcm);
+	err = snd_pcm_new(c->card, c->name, 0, 1, 1, &pcm);
 	if (err < 0)
 		return err;
 
@@ -1498,7 +1497,7 @@ int clarett_create_pcm(struct clarett *c)
 	 * thread, which may sleep.
 	 */
 	pcm->nonatomic = true;
-	strscpy(pcm->name, c->model->name, sizeof(pcm->name));
+	strscpy(pcm->name, c->name, sizeof(pcm->name));
 	snd_pcm_set_ops(pcm, SNDRV_PCM_STREAM_CAPTURE, &clarett_pcm_ops);
 	snd_pcm_set_ops(pcm, SNDRV_PCM_STREAM_PLAYBACK, &clarett_pcm_ops);
 	c->pcm = pcm;

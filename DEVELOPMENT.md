@@ -17,7 +17,7 @@ MIDI, the sample clock (the `Clock Source` control), and model detection.
 | File | Role |
 |---|---|
 | `clarett_main.c` | PCI probe and removal, the attach sequence, IRQs, the serial sysfs file |
-| `clarett_models.c` | The per-model table and model detection |
+| `clarett_models.c` | The family defaults, the model names and identification |
 | `clarett_engine.c` | The data-plane engine (arm/run/stop), the stream's IRQ thread and backstop |
 | `clarett_pm.c` | System sleep (suspend/resume) |
 | `clarett_mailbox.c` | FCP command transport over BAR0 |
@@ -71,8 +71,8 @@ bits pending". MSI is required: probe fails if the vectors cannot be allocated o
   matches (`0x600000` in the Clarett maps). An idle Clarett raises none. The Red range uses one bit
   per category of control, from its descriptors: bit 21 preamp gain, bit 22 other input settings,
   bit 23 outputs and knob groups, bit 24 unit-wide settings, bits 25-26 Dante, bit 30 temperature
-  (`NOTIFY_EV_RED_*`), and its maps' masks are written against those. A model without
-  `clarett_model.notify_word` gets an all-categories wildcard (`~0`) instead. **Driver and maps
+  (`NOTIFY_EV_RED_*`), and its maps' masks are written against those. A family without
+  `clarett_family.notify_word` gets an all-categories wildcard (`~0`) instead. **Driver and maps
   move together:** a map whose masks predate the event bits (the Clarett's `1`, the Red's `1`)
   matches nothing this driver relays, so front-panel changes silently stop reaching the GUI; a new
   map under an older, wildcard-relaying driver still works. Wakes are **rate-limited** to one per 50 ms — deliberately
@@ -89,7 +89,7 @@ card issues no mailbox commands at all.
 
 The device does not self-describe — `DEVMAP_INFO` returns size 0 — so `fcp-server`'s
 device-provided map path yields nothing. The maps are authored instead (`fcp-server-data/` in the
-clarett-sre project), keyed on the model slug the driver publishes (see below). They currently need
+clarett-sre project), keyed on the `MODEL_ID` the driver publishes (see below). They currently need
 local `fcp-server` patches, listed in that directory's README.
 
 ### The device's config is fcp-server's
@@ -130,76 +130,59 @@ Probe sequence:
    unanswered command the mailbox starts the sequence over at 0, and probe re-asks until the device
    answers or 10 s runs out. Each attempt waits 20 ms for its response instead of the mailbox's usual
    100 ms, because a response that lands at all lands within a millisecond.
-3. **Detect.** Every model shares PCI id `1cb5:0002` and an identical pre-mailbox surface —
+3. **Identify.** Every model shares PCI id `1cb5:0002` and an identical pre-mailbox surface —
    registers, PCI config space and the BAR0 serial and firmware-info words (placeholders, the same
    on every unit) — but the session names the model. `STREAM_INFO{band 0}` (`0x007001`) answers
-   `{u16 playback_channels, u16 capture_channels}`, a pair unique per model bar the Red twins, and is
-   the readiness test. `MODEL_ID` (`0x800005`, `{u32 offset, u32 len}` into a 12-byte record) answers
+   `{u16 playback_channels, u16 capture_channels}`, the stream geometry, and is the readiness test.
+   `MODEL_ID` (`0x800005`, `{u32 offset, u32 len}` into a 12-byte record) answers
    `{u32 family, u32 model, u32}`: family 1 is the Clarett line, 2 the Red range, and the model word
-   differs on every model read. It is the first command the vendor driver sends. A `MODEL_ID` match
-   decides the model, and its geometry must agree with the table; a model whose `MODEL_ID` has not
-   been read from a unit is matched by geometry instead. Probe then asks `STREAM_INFO` bands 1 and 2
-   (double and quad speed) for the capture width S/MUX leaves; see Sample rates below.
+   differs on every model read. It is the first command the vendor driver sends. Probe then asks
+   `STREAM_INFO` bands 1 and 2 (double and quad speed) for the capture width S/MUX leaves; see
+   Sample rates below.
 4. **Give up.** A unit that has not answered within those 10 s fails the probe with a
    message to power-cycle it. The budget is kept short because a removal of the device (the user
    power-cycling it) waits for its probe to finish.
 
-**Detection is the only path — there is no override — but the stream does not depend on it.**
-The `STREAM_INFO{band 0}` answer is kept per card (`playback_ch`/`capture_ch`), and the rings,
-descriptors, fragment strides, the engine's arm registers and the PCM are all sized from it, never
-from the model table, whose channel counts are only identification keys. The model supplies what the
-device does not report: names and slug, config offsets, clock sources, the loopback position, the
-notification word. Whether there is a MIDI device is the device's answer too: `MIDI_INFO` (`0x008000`,
-the info query of FCP category 8) returns two u16 MIDI port counts, 1 and 1 on every Clarett and 0 on
-the Red 8Line, and the rawmidi is created if either is non-zero; the model's `has_midi` is the fallback
-if it does not answer, and a cross-check that warns on disagreement. A unit no entry claims (an unknown `MODEL_ID` and geometry, or a `MODEL_ID`
-whose entry has a different geometry) **still attaches, on its family's defaults** (Clarett or Red,
-from `MODEL_ID`'s family word or register `0x000`): the family's clock sources, notification word and
-MIDI or front-panel word, the stream in the device's order, no per-model controls, and a warning with
-the raw `MODEL_ID`, geometry and `0x000` values to add a `clarett_model` entry from. Probe fails with
-`-ENODEV` only if the device never answers, or reports a width outside 1-128. A unit matched by
-geometry logs its `MODEL_ID` at info level, to be added to its entry.
+**The device describes itself; the driver keeps only family defaults.** There is no override.
+Everything per model comes from the device: the stream geometry (`playback_ch`/`capture_ch`), which
+sizes the rings, descriptors, fragment strides, the engine's arm registers and the PCM; the capture
+width at each speed; the loopback pair's position; the clock sources; and whether there is MIDI
+(`MIDI_INFO`, `0x008000`, the info query of FCP category 8, returns two u16 MIDI port counts: 1 and 1
+on every Clarett, 0 on the Red 8Line; the rawmidi is created if either is non-zero). The driver
+keeps one entry per **family** (`struct clarett_family`: Clarett, Red, and neither): what every model
+of the family shares — the notification word, whether the loopback pair moves to the end of the
+capture frame, the front-panel firmware word — and the fallbacks for a device that does not answer
+(its MIDI and its clock sources). The family comes from `MODEL_ID`'s family word, or from register
+`0x000` if the unit does not answer `MODEL_ID`. Probe fails with `-ENODEV` only if the device never
+answers, or reports a width outside 1-128.
 
-| Model | Playback / capture channels | `MODEL_ID` | Slug |
-|---|---|---|---|
-| Clarett 2Pre | 4 / 14 | 1, 4 | `clarett-2pre` |
-| Clarett 4Pre | 8 / 20 | 1, 3 | `clarett-4pre` |
-| Clarett 8Pre | 20 / 20 | 1, 1 | `clarett-8pre` |
-| Clarett 8PreX | 28 / 28 | 1, 2 | `clarett-8prex` |
-| Red 8Line | 64 / 60 | 2, 6 | `red-8line` |
-| Red 16Line (untested) | 64 / 64 | not read | `red-16line` |
-| Red 4Pre (untested) | 64 / 60 | not read | `red-4pre` |
-| Red 8Pre (untested) | 64 / 64 | not read | `red-8pre` |
+The **name** comes from `MODEL_ID` through a list of the IDs read from units
+(`clarett_model_names[]`); a model not listed is named by its family ("Red", say) and logs its
+`MODEL_ID` at info level, to be added:
 
-The Red models pair up by geometry: the 4Pre reports the 8Line's pair and the 8Pre the 16Line's.
-The Red 8Line is identified by its `MODEL_ID`, and a unit answering a `MODEL_ID` the table does not
-list is never matched by geometry to a model whose `MODEL_ID` is known, so a Red 4Pre cannot be taken
-for the 8Line. Where both twins' `MODEL_ID`s are unknown (the 8Pre and 16Line), or the device does
-not answer `MODEL_ID`, the unit's own Thunderbolt controller decides (`tb_gen`, `clarett_unit_tb_gen()`): the
-Pre models are Thunderbolt 2 units and the Line models Thunderbolt 3. That controller is always the
-endpoint's immediate upstream bridge — through a dock, an adapter or another unit's daisy-chain port,
-all of which sit further up the chain — so the test holds on any host. If the bridge is not a known
-Intel Thunderbolt controller (a virtual machine, say), the Line model is assumed and a warning says so.
-A Red logs which controller identified it:
+| Model | `MODEL_ID` |
+|---|---|
+| Clarett 8Pre | 1, 1 |
+| Clarett 8PreX | 1, 2 |
+| Clarett 4Pre | 1, 3 |
+| Clarett 2Pre | 1, 4 |
+| Red 8Line | 2, 6 |
 
-```
-snd_clarett 0000:07:00.0: Red 8Line: identified by its Thunderbolt 3 controller 8086:15d3 (0x000 = 0x042003fc)
-```
+The name is the card's shortname (`api.alsa.card.name`), and ALSA derives the card ID from it
+(`C8PreX`, `R8Line`), which is what saved states and user configurations know a card by, so it must
+stay stable. A new model needs its line in the list, in `udev/79-clarett-naming.rules` (or PipeWire
+and the desktop show it as pci.ids' "Clarett"), and in `fcp-server`'s model table to get its maps.
 
-The slug is published in the card's components string, as `Clarett:<slug>` — the same place
-snd-usb-audio puts a USB card's `USB<vid>:<pid>` — readable through the ALSA control API
-(`snd_ctl_card_info_get_components()`), with `alsactl info <card>`, and from UCM as
-`${CardComponents}`:
+The `MODEL_ID` answer is published in the card's components string as `FCP<family>:<model>` (hex,
+four digits each) — the same place snd-usb-audio puts a USB card's `USB<vid>:<pid>` — readable
+through the ALSA control API (`snd_ctl_card_info_get_components()`), with `alsactl info <card>`, and
+from UCM as `${CardComponents}`; it is absent if the unit did not answer. `fcp-server` selects its
+maps by it:
 
 ```
 $ alsactl info 4 | grep components
-  components: Clarett:clarett-8prex FCP0001:0002
+  components: FCP0001:0002
 ```
-
-The second component, `FCP<family>:<model>` (hex, four digits each), is the unit's own `MODEL_ID`
-answer as it gave it, whichever model entry the driver picked; it is absent if the unit did not
-answer. Known values: Clarett 8Pre `0001:0001`, 8PreX `0001:0002`, 4Pre `0001:0003`, 2Pre
-`0001:0004`, Red 8Line `0002:0006`.
 
 The same answer is on the sound card as two attributes, one value per file, decimal, present
 only when the unit answered:
@@ -215,18 +198,8 @@ uses them to set each model's name (`ID_MODEL_FROM_DATABASE`, which PipeWire tak
 product name, in place of pci.ids' whole-line "Clarett"). Match both: a model number alone may be
 shared across families. Install it with `make udev-install` (DKMS installs it too).
 
-The slug is the key `fcp-server` selects its per-model map by. Unlike `card->id` it is never mangled
-for uniqueness, so it is a stable contract. The model name is also the card's shortname
-(`api.alsa.card.name`); a new model needs its line in `udev/79-clarett-naming.rules` too, or
-PipeWire and the desktop show it as pci.ids' "Clarett".
-
-`/proc/asound/card<N>/clarett` carries the model name and the current sample rate, which
-`fcp-server` reads to choose the meter layout for the speed:
-
-```
-model: Clarett 8PreX
-rate: 48000
-```
+`fcp-server` reads the sample rate it needs for its per-rate meter layouts from the device itself
+(`0x006002`), at startup and on each sync notification, which a rate change raises.
 
 The Thunderbolt DROM names the model as well, but is not used: whether a Thunderbolt 2 unit is
 enumerated as a kernel-managed Thunderbolt device at all depends on the host firmware, so it cannot
@@ -277,8 +250,7 @@ without it, so the driver does not send it. Credit: Geoffrey D. Bennett establis
   The stream width does not change with rate. At double and quad speed the channels S/MUX removes
   still arrive in the stream with junk in them, so the servicer blanks that dead tail of the
   capture frame every period; how many channels stay live is that same `STREAM_INFO` capture word.
-  The per-model `rx_live_mid`/`rx_live_high` table is only a cross-check: a disagreement is logged
-  at probe, and so is a band the device does not answer for a model the table says runs at it.
+  A band the device does not answer is not offered, with a warning: every model runs all three.
   Credit: Geoffrey D. Bennett identified STREAM_INFO and its speed bands.
 - **Capture channel order matches the router's PCM names.** The Claretts send the loopback pair
   after the fixed inputs and before ADAT (so S/MUX only ever removes a tail), while the router
@@ -286,13 +258,13 @@ without it, so the driver does not send it. Credit: Geoffrey D. Bennett establis
   each frame, so ALSA capture channel n is the router's PCM n at every rate. Where the pair sits
   comes from the device: `0x007003 {u32 band}` lists every capture channel at that speed (16 bytes
   each: index, port id, port class, type), and the pair is the two channels of class LOOP
-  (`0x0c`). The model's measured position is the fallback and a cross-check. The Red range's maps
+  (`0x0c`). Without that list the stream keeps the device's order. The Red range's maps
   name capture channels in stream order, so the Reds keep the device's order
-  (`clarett_model.loopback_last`).
+  (`clarett_family.loopback_last`).
 - **Clock source** is the `Clock Source` ALSA control, one per card; alsactl's saved state keeps it
   across reloads and re-attaches. Its items come from the device, as the vendor driver's do:
   `0x006000` lists each source's `SET_CLOCK` value and name id, and `0x005000` gives the name (the
-  2Pre lists Internal 24, S/PDIF 4, ADAT 0; the other Claretts' S/PDIF is 3). The model's table is
+  2Pre lists Internal 24, S/PDIF 4, ADAT 0; the other Claretts' S/PDIF is 3). The family's list is
   the fallback if the device does not answer. It is sent with the sample rate in `SET_CLOCK` at every arm, and
   a change to the control is sent at once at the current rate, streaming or not. `Sync Status` (from `fcp-server`)
   shows the lock.

@@ -370,7 +370,7 @@ struct snd_rawmidi_substream;
 /* SET_CLOCK: payload {u32 sample_rate, u32 clock_source}. */
 #define FCP_SET_CLOCK            0x006003
 /*
- * Clock-source enum values, for the model tables (the fallback when the device
+ * Clock-source enum values, for the family lists (the fallback when the device
  * does not answer CLOCK_LIST). The 2Pre lists S/PDIF as 4, its optical input,
  * which locks to S/PDIF or ADAT alike; 3, which the other Claretts list, also
  * selects S/PDIF there but is not what the vendor sends. Sync Status tells
@@ -447,8 +447,8 @@ struct snd_rawmidi_substream;
  * MODEL_ID {u32 offset, u32 len} reads a 12-byte identity record
  * {u32 family, u32 model, u32 (undecoded, 0 on the Claretts read)}; a range
  * past byte 12 is refused. Family 1 is the Clarett line, 2 the Red range, and
- * the model word differs on every model read (struct clarett_model's
- * id_family/id_model). The vendor driver asks it ({0, 8}) before anything
+ * the model word differs on every model read (clarett_model_names[]).
+ * The vendor driver asks it ({0, 8}) before anything
  * else; probe asks it straight after STREAM_INFO. Thunderbolt firmware only:
  * a USB Clarett refuses it.
  */
@@ -526,48 +526,29 @@ struct snd_rawmidi_substream;
 #define CLARETT_PORT_CLASS_LOOP  0x0c
 
 /*
- * Per-model descriptor: what the device does not report about itself (names,
- * config offsets, clock sources, the loopback position, MIDI). One const
- * instance per known model, detected at probe and pinned as clarett.model; a
- * unit no entry claims gets its family's defaults instead
- * (clarett_detect_model) and still streams, since the stream is sized from
- * the device's own geometry.
- * Encodings are per-model — never assume a value carries across models.
- *
- * Every model shares PCI id 1cb5:0002, so the id_table cannot distinguish them;
- * the model is detected from the device's MODEL_ID answer, or its stream
- * geometry (clarett_detect_model).
- */
-/*
  * One selectable clock source: the enum value SET_CLOCK carries, and the label
  * the "Clock Source" ALSA control shows. The device lists its own
- * (CLOCK_LIST); a model's table is the fallback if it does not answer.
+ * (CLOCK_LIST); the family's list is the fallback if it does not answer.
  */
 struct clarett_clock_src {
 	const char *name;
 	u8 value;
 };
 
-struct clarett_model {
-	/*
-	 * Human-readable model name ("Clarett 8PreX"), also the card shortname.
-	 * udev/79-clarett-naming.rules names the model for udev and PipeWire
-	 * from its model ID; a new model needs its line there too.
-	 */
+/*
+ * What every model of a family shares, and the driver's fallback for what the
+ * device reports itself (its MIDI ports, its clock sources). Everything per
+ * model -- the stream geometry, S/MUX widths, loopback position, clock list --
+ * comes from the device; the model's name from its MODEL_ID
+ * (clarett_detect_model()).
+ */
+struct clarett_family {
+	/* the card name for a model whose MODEL_ID is not in the name list */
 	const char *name;
-	/*
-	 * Stable machine-readable model slug ("clarett-8prex"), exposed as the
-	 * card component "Clarett:<slug>"; fcp-server keys its per-model maps
-	 * on it. Unlike card->id it is never mangled for uniqueness. Keep it
-	 * stable.
-	 */
-	const char *slug;
-
-	/* control plane */
 	/*
 	 * DIN MIDI jacks. Every Clarett has them; the Red range has none,
 	 * although the Red's register UART answers like a Clarett's. The
-	 * fallback and cross-check for the device's MIDI_INFO.
+	 * fallback for the device's MIDI_INFO.
 	 */
 	bool has_midi;
 	/*
@@ -576,50 +557,11 @@ struct clarett_model {
 	 */
 	bool fw_front;
 	/*
-	 * The 0x400 event bits are this model's notification word, and its
+	 * The 0x400 event bits are this family's notification word, and its
 	 * device maps' notify-client masks are written against them. Without
 	 * it the relay sends an all-bits wildcard.
 	 */
 	bool notify_word;
-	/*
-	 * Thunderbolt generation of the unit's own controller, for models whose
-	 * stream geometry another model shares: the Red 4Pre and 8Pre
-	 * (Thunderbolt 2) report the same pair as the Red 8Line and 16Line
-	 * (Thunderbolt 3). 0 = not needed (the geometry alone identifies the
-	 * model). See clarett_unit_tb_gen().
-	 */
-	u8 tb_gen;
-	/*
-	 * The device's MODEL_ID answer {family, model}, which identifies the
-	 * model outright (clarett_detect_model()). 0 = not yet read from a
-	 * unit: such a model is matched by stream geometry (and tb_gen), but
-	 * only for a unit whose answer no other entry claims.
-	 */
-	u8 id_family;
-	u8 id_model;
-
-	/*
-	 * The stream geometry this model reports (STREAM_INFO band 0). Used
-	 * only to identify the model and to cross-check a MODEL_ID match: the
-	 * stream itself is sized from the device's answer (clarett.capture_ch,
-	 * clarett.playback_ch).
-	 */
-	u8 capture_channels;			/* block-1 RX stream width */
-	u8 playback_channels;			/* block-0 TX stream width */
-	/*
-	 * ADAT S/MUX: the frame stays capture_channels wide at every rate, but
-	 * the device stops writing the ADAT channels S/MUX removes (8 -> 4 -> 2
-	 * per port), and the driver blanks them (clarett_set_rx_live()). These
-	 * are the leading capture channels still written at double and quad
-	 * speed; the rest is a contiguous tail. 0 = all channels live. The
-	 * device reports the same counts (STREAM_INFO bands 1 and 2), and the
-	 * driver uses its answer: this table is only a cross-check, and a
-	 * disagreement is logged. A nonzero value also says the model is known
-	 * to run at that speed, so a band the device then does not answer is
-	 * worth a warning.
-	 */
-	u8 rx_live_mid;		/* capture channels written at 88.2/96 kHz */
-	u8 rx_live_high;	/* capture channels written at 176.4/192 kHz */
 	/*
 	 * Move the capture stream's loopback pair to the end of each frame.
 	 * The device puts loopback after the fixed inputs and before ADAT, so
@@ -631,12 +573,7 @@ struct clarett_model {
 	 * the pair is comes from the device (clarett.rx_loopback_at).
 	 */
 	bool loopback_last;
-	/*
-	 * The pair's device channel as measured on this model: a cross-check
-	 * on the device's answer, and the fallback if it gives none.
-	 */
-	u8 rx_loopback_at;
-	/* selectable clock sources, Internal first */
+	/* fallback clock sources, Internal first */
 	const struct clarett_clock_src *clock_srcs;
 	u8 n_clock_srcs;
 };
@@ -811,12 +748,13 @@ struct clarett {
 	/* this card's index[]/id[]/enable[] entry (clarett_get_slot()) */
 	int card_slot;
 	void __iomem *bar0;
-	/* selected at probe; see struct clarett_model */
-	const struct clarett_model *model;
+	/* the unit's family, selected at probe (clarett_detect_model()) */
+	const struct clarett_family *family;
+	/* the model's name ("Clarett 8PreX"), or the family's; the shortname */
+	const char *name;
 	/*
 	 * The device's stream geometry (STREAM_INFO band 0), which sizes the
-	 * rings, the descriptors, the engine's arm registers and the PCM,
-	 * whatever the model table says.
+	 * rings, the descriptors, the engine's arm registers and the PCM.
 	 */
 	u8 playback_ch;
 	u8 capture_ch;
@@ -977,9 +915,8 @@ struct clarett {
 	 */
 	u32 tx_slot;
 	/*
-	 * sample rate last programmed with SET_CLOCK, published at
-	 * /proc/asound/cardN/clarett for fcp-server's per-rate meter layout.
-	 * Seeded at probe from the device.
+	 * sample rate last programmed with SET_CLOCK; a Clock Source change
+	 * re-sends it. Seeded at probe from the device.
 	 */
 	u32 cur_rate;
 	/*
@@ -990,7 +927,7 @@ struct clarett {
 	int clock_src;
 	/*
 	 * the "Clock Source" items: the device's CLOCK_LIST, named from
-	 * PORT_NAME, or the model's table if the device gave none
+	 * PORT_NAME, or the family's list if the device gave none
 	 * (clarett_read_clock_srcs)
 	 */
 	struct clarett_clock_src clock_srcs[CLARETT_MAX_CLOCK_SRCS];
@@ -1555,8 +1492,8 @@ void clarett_hw_init(struct clarett *c);
 
 /* models.c */
 /* the id_table's placeholder until clarett_detect_model() answers */
-extern const struct clarett_model clarett_2pre;
-const struct clarett_model *
+extern const struct clarett_family clarett_family_clarett;
+const struct clarett_family *
 clarett_detect_model(struct clarett *c, bool *collapsed, bool quiet);
 void clarett_log_ident(struct clarett *c);
 void clarett_read_rx_live(struct clarett *c);
