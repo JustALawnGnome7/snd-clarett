@@ -232,6 +232,12 @@ since the device has no ownership bit and would otherwise replay the previous la
 behind or stops. A client holding a lead of a few frames depends on its writes reaching the ring at
 once: what it writes into a region already passed is lost as silence.
 
+`.pointer` reads the engine's ring position from the device on every call, so the position moves in
+16-frame fragments, not a period at a time, and the PCM does not set `SNDRV_PCM_INFO_BATCH`. That
+lets PipeWire schedule the card on its timer outside the Pro Audio profile (with the flag it falls
+back to period interrupts); a digital-loopback ramp played and recorded through PipeWire that way
+ran 10 minutes sample-exact on the 8PreX. In Pro Audio PipeWire uses period interrupts either way.
+
 Before each arm the driver sends `SET_CLOCK{rate, source}` and three sync queries. The vendor's
 handshake also reads a port-name string per stream channel (`0x005000`) and declares the stream
 widths (`0x007002`/`0x007003`); none of that is needed, since the engine streams at full width

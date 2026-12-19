@@ -171,15 +171,14 @@ int clarett_add_clock_control(struct clarett *c)
  * buffer/period bytes, periods_max) and the rate set (rates/rate_min/rate_max,
  * per the speed bands the device answered) are filled in clarett_pcm_open().
  *
- * BATCH: .pointer advances a whole period at a time, not continuously; without
- * the flag a timer-scheduled client (PipeWire outside Pro Audio) keeps less
- * than a period queued and underruns every period.
+ * Not BATCH: .pointer reads the engine's live ring position, which moves in
+ * 16-frame fragments, so the position is good between period events and a
+ * timer-scheduled client can rely on it.
  */
 static const struct snd_pcm_hardware clarett_pcm_hw = {
 	.info             = SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_INTERLEAVED |
 			    SNDRV_PCM_INFO_MMAP_VALID |
-			    SNDRV_PCM_INFO_BLOCK_TRANSFER |
-			    SNDRV_PCM_INFO_BATCH,
+			    SNDRV_PCM_INFO_BLOCK_TRANSFER,
 	/* interleaved, 24-bit MSB-justified */
 	.formats          = SNDRV_PCM_FMTBIT_S32_LE,
 	.periods_min      = 2,
