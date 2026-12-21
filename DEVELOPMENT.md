@@ -146,12 +146,11 @@ Probe sequence:
 **The device describes itself; the driver keeps only family defaults.** There is no override.
 Everything per model comes from the device: the stream geometry (`playback_ch`/`capture_ch`), which
 sizes the rings, descriptors, fragment strides, the engine's arm registers and the PCM; the capture
-width at each speed; the loopback pair's position; the clock sources; and whether there is MIDI
+width at each speed; the clock sources; and whether there is MIDI
 (`MIDI_INFO`, `0x008000`, the info query of FCP category 8, returns two u16 MIDI port counts: 1 and 1
 on every Clarett, 0 on the Red 8Line; the rawmidi is created if either is non-zero). The driver
 keeps one entry per **family** (`struct clarett_family`: Clarett, Red, and neither): what every model
-of the family shares — the notification word, whether the loopback pair moves to the end of the
-capture frame, the front-panel firmware word — and the fallbacks for a device that does not answer
+of the family shares — the notification word, the front-panel firmware word — and the fallbacks for a device that does not answer
 (its MIDI and its clock sources). The family comes from `MODEL_ID`'s family word, or from register
 `0x000` if the unit does not answer `MODEL_ID`. Probe fails with `-ENODEV` only if the device never
 answers, or reports a width outside 1-128.
@@ -264,15 +263,10 @@ without it, so the driver does not send it. Credit: Geoffrey D. Bennett establis
   capture frame every period; how many channels stay live is that same `STREAM_INFO` capture word.
   A band the device does not answer is not offered, with a warning: every model runs all three.
   Credit: Geoffrey D. Bennett identified STREAM_INFO and its speed bands.
-- **Capture channel order matches the router's PCM names.** The Claretts send the loopback pair
-  after the fixed inputs and before ADAT (so S/MUX only ever removes a tail), while the router
-  numbers it last (PCM 19-20 on a 4Pre or 8Pre). The capture copy moves the pair to the end of
-  each frame, so ALSA capture channel n is the router's PCM n at every rate. Where the pair sits
-  comes from the device: `0x007003 {u32 band}` lists every capture channel at that speed (16 bytes
-  each: index, port id, port class, type), and the pair is the two channels of class LOOP
-  (`0x0c`). Without that list the stream keeps the device's order. The Red range's maps
-  name capture channels in stream order, so the Reds keep the device's order
-  (`clarett_family.loopback_last`).
+- **Capture channels are in the device's stream order**, which is what the device maps name: ALSA
+  capture channel n is the router's PCM n. On the Claretts the loopback pair comes after the fixed
+  inputs and before ADAT (PCM 11-12 on a 4Pre, 8Pre or 8PreX, PCM 5-6 on a 2Pre), so S/MUX only
+  ever removes a tail of the frame.
 - **Clock source** is the `Clock Source` ALSA control, one per card; alsactl's saved state keeps it
   across reloads and re-attaches. Its items come from the device, as the vendor driver's do:
   `0x006000` lists each source's `SET_CLOCK` value and name id, and `0x005000` gives the name (the

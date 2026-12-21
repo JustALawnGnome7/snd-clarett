@@ -39,7 +39,6 @@ const struct clarett_family clarett_family_clarett = {
 	.name = "Clarett",
 	.has_midi = true,
 	.notify_word = true,
-	.loopback_last = true,
 	.clock_srcs = clarett_clock_srcs,
 	.n_clock_srcs = ARRAY_SIZE(clarett_clock_srcs),
 };
@@ -414,86 +413,6 @@ void clarett_read_clock_srcs(struct clarett *c)
 	for (i = 0; i < c->n_clock_srcs; i++)
 		dev_dbg(&c->pci->dev, "clock source %u: %s = %u\n", i,
 			c->clock_srcs[i].name, c->clock_srcs[i].value);
-}
-
-/*
- * Where the capture stream's loopback pair is: STREAM_CHANS_RX{band 0} lists
- * every capture channel with its port class, and the pair is the first two
- * adjacent LOOP channels. Returns the first one's index, 0 if there is no such
- * pair, or a negative error if the device gave no usable list.
- */
-static int clarett_find_loopback(struct clarett *c)
-{
-	size_t len = (size_t)c->capture_ch * CLARETT_CHAN_REC_BYTES;
-	u8 req[6] = { 0 };
-	unsigned int i, n;
-	u16 size;
-	u32 status;
-	u8 *r;
-	int err;
-
-	r = kmalloc(len, GFP_KERNEL);
-	if (!r)
-		return -ENOMEM;
-	/* band 0, first channel 0, then a count the device ignores */
-	clarett_put_le16(req + 4, c->capture_ch);
-	err = clarett_fcp_read(c, FCP_STREAM_CHANS_RX, req, sizeof(req), r,
-			       len, &size, &status);
-	if (!err && (status != FCP_RESP_ERR_OK || !size))
-		err = -EIO;
-	if (err)
-		goto out;
-
-	n = min_t(size_t, size, len) / CLARETT_CHAN_REC_BYTES;
-	err = 0;
-	for (i = 0; i + 1 < n; i++) {
-		u8 *a = r + i * CLARETT_CHAN_REC_BYTES;
-		u8 *b = a + CLARETT_CHAN_REC_BYTES;
-
-		if (clarett_get_le16(a + 6) == CLARETT_PORT_CLASS_LOOP &&
-		    clarett_get_le16(b + 6) == CLARETT_PORT_CLASS_LOOP) {
-			err = i;
-			break;
-		}
-	}
-out:
-	kfree(r);
-	return err;
-}
-
-/*
- * Set c->rx_loopback_at for a family that moves the loopback pair to the end of
- * each capture frame (loopback_last), from the device's channel list; without
- * one the stream keeps the device's order. The pair must be live at every
- * offered speed,
- * since the reorder assumes S/MUX removes only channels after it; otherwise
- * the stream is left in the device's order. Run after clarett_read_rx_live().
- */
-void clarett_read_rx_layout(struct clarett *c)
-{
-	u8 live = c->rx_live[c->speed_bands - 1];
-	int at;
-
-	c->rx_loopback_at = 0;
-	if (!c->family->loopback_last)
-		return;
-
-	at = clarett_find_loopback(c);
-	if (at < 0) {
-		dev_warn(&c->pci->dev,
-			 "capture channel list unanswered (%d): leaving the capture order alone\n",
-			 at);
-		return;
-	}
-	if (at <= 0 || at + 2 > live) {
-		if (at)
-			dev_warn(&c->pci->dev,
-				 "loopback pair at capture channel %d is not live at every speed (%u live); leaving the capture order alone\n",
-				 at, live);
-		return;
-	}
-	c->rx_loopback_at = at;
-	dev_dbg(&c->pci->dev, "loopback pair at capture channel %d\n", at);
 }
 
 /*

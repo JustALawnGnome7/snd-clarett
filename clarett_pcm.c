@@ -276,11 +276,8 @@ static void clarett_set_rx_live(struct clarett *c, unsigned int rate)
  * power-of-two divisor of it, so the destination wraps one or more times per
  * ring pass and has to be clipped separately from the source.
  *
- * With clarett.rx_loopback_at set, each frame is reordered on
- * the way: the loopback pair moves to the end and the channels after it move
- * down two, so ALSA channel n is the router's PCM n.
+ * Frames keep the device's channel order, which is what the device maps name.
  */
-#define CLARETT_LOOPBACK_BYTES	(2 * 4)
 
 static void clarett_rx_drain(struct clarett *c, u8 *alsa, u32 apos, u32 pos,
 			     u32 nframes, u32 abuf)
@@ -292,15 +289,6 @@ static void clarett_rx_drain(struct clarett *c, u8 *alsa, u32 apos, u32 pos,
 	/* S/MUX-removed tail; see clarett_set_rx_live() */
 	u32 dead = READ_ONCE(c->rx_dead_bytes);
 	u32 live = READ_ONCE(c->rx_live_bytes);
-	/* loopback pair's byte offset in a device frame */
-	u32 lb   = (u32)c->rx_loopback_at * 4;
-
-	/*
-	 * With the reorder, the dead device tail lands two channels lower in
-	 * the ALSA frame (the loopback pair, always live, now follows it).
-	 */
-	if (lb)
-		live -= CLARETT_LOOPBACK_BYTES;
 
 	while (nframes) {
 		/* frame within its fragment */
@@ -315,22 +303,7 @@ static void clarett_rx_drain(struct clarett *c, u8 *alsa, u32 apos, u32 pos,
 		      (size_t)fio * frame;
 		dst = alsa + (size_t)apos * frame;
 
-		if (!lb) {
-			memcpy(dst, src, (size_t)chunk * frame);
-		} else {
-			/* channels after the pair */
-			u32 tail = frame - lb - CLARETT_LOOPBACK_BYTES;
-			u8 *s = src, *d = dst;
-			u32 i;
-
-			for (i = 0; i < chunk; i++, s += frame, d += frame) {
-				memcpy(d, s, lb);
-				memcpy(d + lb, s + lb + CLARETT_LOOPBACK_BYTES,
-				       tail);
-				memcpy(d + lb + tail, s + lb,
-				       CLARETT_LOOPBACK_BYTES);
-			}
-		}
+		memcpy(dst, src, (size_t)chunk * frame);
 
 		/* blank the channels S/MUX removed (see the residue above) */
 		if (dead) {

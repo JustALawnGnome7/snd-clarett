@@ -689,7 +689,6 @@ static int clarett_identify(struct clarett *c)
 	clarett_log_ident(c);
 	clarett_read_rx_live(c);
 	clarett_read_clock_srcs(c);
-	clarett_read_rx_layout(c);
 	clarett_read_midi_ports(c);
 	/* Nothing arms the device, so its flash-persisted routing stands. */
 	return 0;

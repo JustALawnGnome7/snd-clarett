@@ -515,15 +515,11 @@ struct snd_rawmidi_substream;
  * class are PORT_NAME ids (the 2Pre's capture: Input 1-2 class Analog, S/PDIF
  * 1-2, Loop 1-2 class LOOP, then ADAT 1-8; at double and quad speed the same
  * list cut to the S/MUX width). The Red 8Line's classes do not describe its
- * channels (every capture record says Analog), so it has no LOOP entry and
- * keeps its stream order. The request must be exactly six bytes; a band past
- * 2 is refused. The vendor driver sends both after every SET_CLOCK; probe
- * reads the capture list for the loopback pair (clarett_read_rx_layout()).
+ * channels (every capture record says Analog). The request must be exactly
+ * six bytes; a band past 2 is refused. The vendor driver sends both after
+ * every SET_CLOCK; this driver sends neither: capture is delivered in the
+ * device's stream order, which is what the device maps name.
  */
-#define FCP_STREAM_CHANS_TX      0x007002
-#define FCP_STREAM_CHANS_RX      0x007003
-#define CLARETT_CHAN_REC_BYTES   16
-#define CLARETT_PORT_CLASS_LOOP  0x0c
 
 /*
  * One selectable clock source: the enum value SET_CLOCK carries, and the label
@@ -538,7 +534,7 @@ struct clarett_clock_src {
 /*
  * What every model of a family shares, and the driver's fallback for what the
  * device reports itself (its MIDI ports, its clock sources). Everything per
- * model -- the stream geometry, S/MUX widths, loopback position, clock list --
+ * model -- the stream geometry, S/MUX widths, clock list --
  * comes from the device; the model's name from its MODEL_ID
  * (clarett_detect_model()).
  */
@@ -562,17 +558,6 @@ struct clarett_family {
 	 * it the relay sends an all-bits wildcard.
 	 */
 	bool notify_word;
-	/*
-	 * Move the capture stream's loopback pair to the end of each frame.
-	 * The device puts loopback after the fixed inputs and before ADAT, so
-	 * the channels S/MUX removes stay a tail of the frame; the Clarett
-	 * router names the pair last (PCM 19-20 on a 4Pre), so
-	 * clarett_rx_drain() moves it and shifts the channels after it down
-	 * two, which makes ALSA capture channel n the router's PCM n. The Red
-	 * maps name capture in stream order, so the Reds leave it alone. Where
-	 * the pair is comes from the device (clarett.rx_loopback_at).
-	 */
-	bool loopback_last;
 	/* fallback clock sources, Internal first */
 	const struct clarett_clock_src *clock_srcs;
 	u8 n_clock_srcs;
@@ -951,12 +936,6 @@ struct clarett {
 	 * speed only, 3 = up to 192 kHz): the rates the PCM offers
 	 */
 	u8 speed_bands;
-	/*
-	 * device capture channel of the first loopback channel, which
-	 * clarett_rx_drain() moves to the end of each frame; 0 = leave the
-	 * stream order alone (clarett_read_rx_layout)
-	 */
-	u8 rx_loopback_at;
 	/*
 	 * the unit has DIN MIDI: MIDI_INFO's answer, else the model's has_midi
 	 * (clarett_read_midi_ports)
@@ -1505,7 +1484,6 @@ clarett_detect_model(struct clarett *c, bool *collapsed, bool quiet);
 void clarett_log_ident(struct clarett *c);
 void clarett_read_rx_live(struct clarett *c);
 void clarett_read_clock_srcs(struct clarett *c);
-void clarett_read_rx_layout(struct clarett *c);
 void clarett_read_midi_ports(struct clarett *c);
 
 /* engine.c — data-plane engine (shared with pcm.c) */
