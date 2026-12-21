@@ -25,6 +25,7 @@
 #include <linux/io.h>
 #include <linux/delay.h>
 #include <linux/jiffies.h>
+#include <linux/sched.h>
 #include <sound/core.h>
 /* snd_kcontrol_new — the driver-owned "Clock Source" control */
 #include <sound/control.h>
@@ -748,12 +749,15 @@ void clarett_pcm_tick(struct clarett *c, u32 add_frames, u32 ctr)
 
 	/*
 	 * Outside the lock (period_elapsed takes the stream lock; the
-	 * substreams live until close).
+	 * substreams live until close). period_elapsed calls .pointer;
+	 * elapsed_task lets it tell that call from an app's.
 	 */
+	WRITE_ONCE(c->elapsed_task, current);
 	if (cap_elapsed)
 		snd_pcm_period_elapsed(cs);
 	if (play_elapsed)
 		snd_pcm_period_elapsed(ps);
+	WRITE_ONCE(c->elapsed_task, NULL);
 }
 
 /*
@@ -1360,23 +1364,36 @@ static snd_pcm_uframes_t clarett_pcm_pointer(struct snd_pcm_substream *ss)
 {
 	struct clarett *c = snd_pcm_substream_chip(ss);
 	bool play = ss->stream == SNDRV_PCM_STREAM_PLAYBACK;
+	/*
+	 * Called from the tick's period_elapsed, the positions are already up
+	 * to date: capture copied to the event, and the fill has just read
+	 * playback's live position. Reading the device again (one MMIO read,
+	 * several microseconds over Thunderbolt) would only move them on by
+	 * the time since. Reported as they stand they can be late, never
+	 * ahead, and never step back.
+	 */
+	bool read = READ_ONCE(c->elapsed_task) != current;
 	u64 base, now, frames;
 
 	/*
-	 * The live position, read from the device now: playback, where the
-	 * engine has read to; capture, where it has written to, once copied
-	 * into the ALSA buffer (it reports only frames the app can read).
+	 * Otherwise the live position, read from the device now: playback,
+	 * where the engine has read to; capture, where it has written to, once
+	 * copied into the ALSA buffer (it reports only frames the app can
+	 * read).
 	 */
 	mutex_lock(&c->pcm_lock);
 	if (play) {
 		base = c->play_base;
-		now = clarett_play_pos(c);
+		now = read ? clarett_play_pos(c) :
+			     max(c->pcm_frames, c->play_live);
 	} else {
 		u32 ring = clarett_rx_ring_bytes(c) / ((u32)c->capture_ch * 4);
 
 		base = c->pcm_base;
-		clarett_cap_copy_to(c, c->pcm_sub,
-				    clarett_engine_live(c, STREAM_BLK1, ring));
+		if (read)
+			clarett_cap_copy_to(c, c->pcm_sub,
+					    clarett_engine_live(c, STREAM_BLK1,
+								ring));
 		now = max(c->pcm_frames, c->cap_drained);
 	}
 	mutex_unlock(&c->pcm_lock);

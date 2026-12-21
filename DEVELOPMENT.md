@@ -232,8 +232,14 @@ since the device has no ownership bit and would otherwise replay the previous la
 behind or stops. A client holding a lead of a few frames depends on its writes reaching the ring at
 once: what it writes into a region already passed is lost as silence.
 
-`.pointer` reads the engine's ring position from the device on every call, so the position moves in
-16-frame fragments, not a period at a time, and the PCM does not set `SNDRV_PCM_INFO_BATCH`. That
+`.pointer` reads the engine's ring position from the device on every call from an app, so the
+position moves in 16-frame fragments, not a period at a time, and the PCM does not set
+`SNDRV_PCM_INFO_BATCH`. The call ALSA makes from `snd_pcm_period_elapsed()` in the period tick reads
+nothing: the tick has just copied capture up to the event and its playback fill has just read the
+position, so it reports those. Each read is one MMIO access, several microseconds over Thunderbolt
+(about 6 us on a Red 8Line behind a dock), and this halves the reads per period under PipeWire, which
+takes its position from that call alone; the fill keeps its read, since its guard needs the position
+now. That
 lets PipeWire schedule the card on its timer outside the Pro Audio profile (with the flag it falls
 back to period interrupts); a digital-loopback ramp played and recorded through PipeWire that way
 ran 10 minutes sample-exact on the 8PreX. In Pro Audio PipeWire uses period interrupts either way.

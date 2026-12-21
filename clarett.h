@@ -1068,17 +1068,24 @@ struct clarett {
 	/*
 	 * Where the playback engine has read to, on the same clock: pcm_frames
 	 * plus the ring position's lead over the last event, read whenever
-	 * .pointer or the fill needs it; only moves forward; may lag pcm_frames
-	 * while no playback runs (users take the larger). Under pcm_lock.
+	 * the fill or an app's .pointer needs it; only moves forward; may lag
+	 * pcm_frames while no playback runs (users take the larger). Under
+	 * pcm_lock.
 	 */
 	u64 play_live;
 	/*
 	 * Capture: how far the RX ring has been copied into the ALSA buffer,
 	 * on the same clock. Every period event copies up to the event, and
-	 * .pointer copies up to the engine's live position, so this runs ahead
-	 * of pcm_frames by up to a period. Under pcm_lock.
+	 * an app's .pointer copies up to the engine's live position, so this
+	 * runs ahead of pcm_frames by up to a period. Under pcm_lock.
 	 */
 	u64 cap_drained;
+	/*
+	 * The task inside clarett_pcm_tick()'s snd_pcm_period_elapsed() calls,
+	 * else NULL: .pointer called from there reports the positions the tick
+	 * has just brought up to date instead of reading the device again.
+	 */
+	struct task_struct *elapsed_task;
 	/*
 	 * Where each direction joined that shared clock (its frame 0): ALSA
 	 * zeroes hw_ptr at every prepare, so .pointer reports relative to it.
