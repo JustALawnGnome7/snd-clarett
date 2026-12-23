@@ -40,7 +40,7 @@
 %global debug_package %{nil}
 
 Name:           %{kmod_name}-kmod
-Version:        0.7.0
+Version:        0.7.1
 Release:        1%{?dist}
 Summary:        Focusrite Clarett/Red (Thunderbolt) ALSA kernel module
 
@@ -123,6 +123,10 @@ done
 %{?akmod_install}
 
 %changelog
+* Tue Dec 22 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.7.1-1
+- Fix a mutex taken in interrupt context while a stream runs, every two
+  seconds (in every version since 0.5.0)
+
 * Tue Dec 22 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.7.0-1
 - Needs the matching fcp-server and device maps (the snd_clarett branch
   of the fcp-support fork)
