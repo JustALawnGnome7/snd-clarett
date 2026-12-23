@@ -308,13 +308,56 @@ static void clarett_arm_settle(struct clarett *c)
 		usleep_range(left, left + 200);
 }
 
+/* The longest wait for a descriptor boundary: two fragments at 44.1 kHz. */
+#define CLARETT_STOP_AIM_US	800
+/* A boundary seen between two reads further apart than this may be old. */
+#define CLARETT_STOP_FRESH_NS	(20 * NSEC_PER_USEC)
+
+/*
+ * Stop the engine (0x110 = 0) just after capture has moved to a new descriptor.
+ *
+ * A stop in the last 25 us or so of a capture descriptor can hang the capture
+ * block on it (see clarett_check_stopped()). Measured at 192 kHz, where a
+ * descriptor lasts 83 us: none in 14000 stops up to 50 us after a move, one in
+ * 20 at 70 us. So watch the position and stop as soon as it moves. Interrupts
+ * are off from the read that shows the move to the stop, and a move that may be
+ * old (the task was held up between two reads) is not used. An engine that does
+ * not move is stopped at the end of the wait.
+ */
+static void clarett_stop_at_boundary(struct clarett *c)
+{
+	ktime_t start = ktime_get(), seen = start, now;
+	unsigned long flags;
+	bool stopped = false;
+	u32 pos, last;
+
+	last = clarett_rl(c, STREAM_BLK1 + STREAM_OFF_POS);
+	do {
+		local_irq_save(flags);
+		pos = clarett_rl(c, STREAM_BLK1 + STREAM_OFF_POS);
+		now = ktime_get();
+		if (pos != last &&
+		    ktime_to_ns(ktime_sub(now, seen)) < CLARETT_STOP_FRESH_NS) {
+			clarett_wl(c, REG_STREAM_IRQ_ARM, 0);
+			stopped = true;
+		}
+		local_irq_restore(flags);
+		last = pos;
+		seen = now;
+	} while (!stopped && ktime_us_delta(now, start) < CLARETT_STOP_AIM_US);
+
+	if (!stopped)
+		clarett_wl(c, REG_STREAM_IRQ_ARM, 0);
+}
+
 /* How long a stopped engine may take to report itself idle in 0x110 bit 0. */
 #define CLARETT_STOP_SETTLE_US	5000
 
 /*
  * After the stop: 0x110 bit 0 reads 1 while the engine runs and 0 once both
- * blocks have gone idle, at once on a good stop. About one stop in a thousand
- * at 96 or 192 kHz leaves the capture block hung on one last descriptor: bit 0
+ * blocks have gone idle, at once on a good stop. A stop late in a capture
+ * descriptor, which clarett_stop_at_boundary() avoids, can leave the capture
+ * block hung on it, at any rate (one stop in 240 to 900 at random): bit 0
  * stays set, the playback block goes idle, and the next arm raises no period.
  * No register write releases it (not time, nor 0x110 = 0 again, nor clearing
  * the enables); a reset does. So reset now, in the gap before the next
@@ -597,7 +640,7 @@ void clarett_engine_stop(struct clarett *c)
 	 * enable (0x20c) and 0x108 stay as armed and the next arm writes both
 	 * again. At teardown, bus mastering goes off before the rings are freed.
 	 */
-	clarett_wl(c, REG_STREAM_IRQ_ARM, 0);
+	clarett_stop_at_boundary(c);
 	/* the read flushes the write; a silent stream is being reset already */
 	if (!silent)
 		clarett_check_stopped(c);
