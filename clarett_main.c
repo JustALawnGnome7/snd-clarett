@@ -426,6 +426,7 @@ static int clarett_setup_irq(struct clarett *c)
 	struct pci_dev *pci = c->pci;
 	int i, err;
 
+	c->irq0 = pci_irq_vector(pci, 0);
 	for (i = 0; i < c->n_vec; i++) {
 		c->irq_ctx[i].c = c;
 		c->irq_ctx[i].idx = i;

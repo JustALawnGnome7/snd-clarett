@@ -330,7 +330,7 @@ static void clarett_check_stopped(struct clarett *c)
 void clarett_svc_kick(struct clarett *c)
 {
 	if (READ_ONCE(c->irq_ready))
-		irq_wake_thread(pci_irq_vector(c->pci, 0), &c->irq_ctx[0]);
+		irq_wake_thread(c->irq0, &c->irq_ctx[0]);
 }
 
 /* The backstop's spacing: a few nominal periods, never under the floor. */
@@ -568,7 +568,7 @@ void clarett_engine_stop(struct clarett *c)
 	hrtimer_cancel(&c->svc_timer);
 	/* a sweep or tick already under way finishes; none starts after */
 	if (READ_ONCE(c->irq_ready))
-		synchronize_irq(pci_irq_vector(c->pci, 0));
+		synchronize_irq(c->irq0);
 	clarett_svc_collect(c, &c->svc_st);
 	clarett_svc_summary(c, &c->svc_st);
 	silent = clarett_svc_check_silent(c, &c->svc_st);

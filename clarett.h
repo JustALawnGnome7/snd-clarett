@@ -777,6 +777,12 @@ struct clarett {
 	 * commands while it is clear.
 	 */
 	bool irq_ready;
+	/*
+	 * vec0's IRQ number, valid while irq_ready. Kept because
+	 * pci_irq_vector() takes a mutex, and the backstop timer and the
+	 * handlers wake vec0's thread from hard interrupt context.
+	 */
+	int irq0;
 	/* controls registered; notify path may snd_ctl_notify */
 	bool ctl_ready;
 	/*
