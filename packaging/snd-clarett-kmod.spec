@@ -40,7 +40,7 @@
 %global debug_package %{nil}
 
 Name:           %{kmod_name}-kmod
-Version:        0.6.0
+Version:        0.7.0
 Release:        1%{?dist}
 Summary:        Focusrite Clarett/Red (Thunderbolt) ALSA kernel module
 
@@ -123,6 +123,23 @@ done
 %{?akmod_install}
 
 %changelog
+* Tue Dec 22 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.7.0-1
+- Needs the matching fcp-server and device maps (the snd_clarett branch
+  of the fcp-support fork)
+- Deliver Clarett capture in the device's channel order: the loopback
+  pair is on channels 11-12 (5-6 on the 2Pre), and the channels after it
+  are two higher than before
+- Leave the unit's settings to fcp-server: the driver no longer saves
+  them to flash, follows the front-panel knob or writes the 8PreX's
+  meter tables
+- Take everything per model from the unit, in place of a model table; the
+  "Clarett:<model>" card component and /proc/asound/cardN/clarett are
+  removed
+- Drop SNDRV_PCM_INFO_BATCH, so PipeWire can schedule the card on its
+  timer outside the Pro Audio profile
+- Read the stream position from the unit less often
+- Report a capture engine fault in the stream telemetry
+
 * Fri Dec 11 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.6.0-1
 - Publish the model ID the unit reports: as an ALSA card component,
   FCP<family>:<model>, and as the sound card attributes fcp_family and

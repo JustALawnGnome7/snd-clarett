@@ -35,10 +35,13 @@ the mixer, routing, preamp and metering controls are created in userspace.
 Use those branches: the Clarett support in `fcp-server` and `alsa-scarlett-gui` is not yet in
 Geoffrey Bennett's upstream projects. The `fcp-support` branch also carries the per-model
 Clarett and Red **device maps** that `fcp-server` needs, and installs them with the rest of it.
-**Update `fcp-server` with this driver:** saving settings to the unit's flash, the knob follow and
-the 8PreX's Meter Source tables are `fcp-server`'s, not the driver's. An older `fcp-server` still
-runs, but its changes are lost at the next power-off, faders on outputs under the front-panel knob
-show stale values, and the 8PreX's meter bridge no longer follows Meter Source.
+**Update `fcp-server` and its device maps with this driver.** Saving settings to the unit's flash,
+the knob follow and the 8PreX's Meter Source tables are `fcp-server`'s, not the driver's. An older
+`fcp-server` may not find its maps, and if it runs, its changes are lost at the next power-off, faders
+on outputs under the front-panel knob show stale values, and the 8PreX's meter bridge no longer
+follows Meter Source. Older Clarett maps also name capture channels in a different order: the driver
+now delivers them as the device does, with the loopback pair on channels 11-12 (5-6 on the 2Pre) and
+the channels after it two higher than before.
 
 Without the userspace pieces the driver still provides audio and MIDI; only the mixer controls
 are missing.
@@ -249,10 +252,9 @@ sudo rm /var/lib/alsa/asound.state
 
 ## Known limitations
 
-- **Above 48 kHz, level meters and router names follow the 48 kHz layout.** At double and quad
-  speed the interface drops some ADAT (and, on the Red, Dante) channels and renumbers the rest,
-  but `fcp-server` does not know the sample rate, so some meters show another channel's level and
-  the router still lists channels that no longer exist. The audio itself is unaffected.
+- **Above 48 kHz, the router still lists every 48 kHz channel.** At double and quad speed the
+  interface drops some ADAT (and, on the Red, Dante) channels; the router goes on showing them,
+  though they carry nothing at that rate.
 - **Periodic audible glitches on some hosts** come from the host firmware stalling the whole
   machine for tens of milliseconds while a Thunderbolt device streams, not from the driver. The
   kernel log shows them as `stream-svc:` lines with a large `readmax`.
