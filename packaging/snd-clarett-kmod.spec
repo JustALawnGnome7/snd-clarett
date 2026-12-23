@@ -40,7 +40,7 @@
 %global debug_package %{nil}
 
 Name:           %{kmod_name}-kmod
-Version:        0.7.2
+Version:        0.7.3
 Release:        1%{?dist}
 Summary:        Focusrite Clarett/Red (Thunderbolt) ALSA kernel module
 
@@ -123,6 +123,11 @@ done
 %{?akmod_install}
 
 %changelog
+* Tue Dec 22 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.7.3-1
+- Stop the stream engine at a point where it cannot hang: a stop at the
+  wrong moment, at any sample rate, could leave a unit silent until the
+  driver reset it
+
 * Tue Dec 22 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.7.2-1
 - Let the stream engine finish starting before it is stopped: a stream
   closed at once could leave the unit reading from address 0 or its engine
