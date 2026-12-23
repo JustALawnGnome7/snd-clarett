@@ -291,6 +291,23 @@ static bool clarett_svc_check_silent(struct clarett *c,
 	return false;
 }
 
+/*
+ * How long the engine runs before it may be stopped. An arm takes up to 400 us
+ * to load the engine's first descriptors, and a stop in that time cuts the load
+ * off: the unit then reads from bus address 0 (an IOMMU fault), or never goes
+ * idle. A sound server probing a new card opens and closes it that fast.
+ */
+#define CLARETT_ARM_SETTLE_US	2000
+
+static void clarett_arm_settle(struct clarett *c)
+{
+	s64 left = CLARETT_ARM_SETTLE_US -
+		   ktime_us_delta(ktime_get(), c->arm_time);
+
+	if (left > 0)
+		usleep_range(left, left + 200);
+}
+
 /* How long a stopped engine may take to report itself idle in 0x110 bit 0. */
 #define CLARETT_STOP_SETTLE_US	5000
 
@@ -483,6 +500,7 @@ static void clarett_engine_program(struct clarett *c, dma_addr_t r0,
 
 	/* 0x110 arm (0x0 is stream-stop) */
 	writel(0x7, bar + REG_STREAM_IRQ_ARM);
+	c->arm_time = ktime_get();
 
 	c->stream_on = true;
 }
@@ -565,6 +583,7 @@ void clarett_engine_stop(struct clarett *c)
 	WRITE_ONCE(c->stream_run, false);
 	mutex_unlock(&c->pcm_lock);
 
+	clarett_arm_settle(c);
 	hrtimer_cancel(&c->svc_timer);
 	/* a sweep or tick already under way finishes; none starts after */
 	if (READ_ONCE(c->irq_ready))

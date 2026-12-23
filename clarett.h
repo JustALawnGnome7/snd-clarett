@@ -895,6 +895,8 @@ struct clarett {
 
 	/* Data-plane engine state (the PCM path). */
 	bool stream_on;
+	/* when the engine was last armed: clarett_engine_stop() waits on it */
+	ktime_t arm_time;
 	/*
 	 * RX descriptor fragment SLOT stride in bytes (>= audio
 	 * bytes/fragment): a power of two, so no fragment straddles a page
