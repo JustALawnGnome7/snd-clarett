@@ -21,7 +21,7 @@
 %global debug_package %{nil}
 
 Name:           %{module_name}-dkms
-Version:        0.7.1
+Version:        0.7.2
 Release:        1%{?dist}
 Summary:        Focusrite Clarett/Red (Thunderbolt) ALSA kernel module (DKMS)
 
@@ -86,6 +86,11 @@ dkms remove -m %{module_name} -v %{version} --all --rpm_safe_upgrade || :
 %{_udevrulesdir}/79-clarett-naming.rules
 
 %changelog
+* Tue Dec 22 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.7.2-1
+- Let the stream engine finish starting before it is stopped: a stream
+  closed at once could leave the unit reading from address 0 or its engine
+  stuck, as when a sound server probes a new card
+
 * Tue Dec 22 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.7.1-1
 - Fix a mutex taken in interrupt context while a stream runs, every two
   seconds (in every version since 0.5.0)
