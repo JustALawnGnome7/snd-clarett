@@ -40,7 +40,7 @@
 %global debug_package %{nil}
 
 Name:           %{kmod_name}-kmod
-Version:        0.7.3
+Version:        0.7.4
 Release:        1%{?dist}
 Summary:        Focusrite Clarett/Red (Thunderbolt) ALSA kernel module
 
@@ -123,6 +123,10 @@ done
 %{?akmod_install}
 
 %changelog
+* Tue Dec 29 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.7.4-1
+- Name the Red 8Pre, Red 4Pre and Red 16Line by their expected model IDs
+  (not yet confirmed on a unit), and name the RedNet family
+
 * Tue Dec 22 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.7.3-1
 - Stop the stream engine at a point where it cannot hang: a stop at the
   wrong moment, at any sample rate, could leave a unit silent until the
