@@ -135,8 +135,9 @@ Probe sequence:
    on every unit) — but the session names the model. `STREAM_INFO{band 0}` (`0x007001`) answers
    `{u16 playback_channels, u16 capture_channels}`, the stream geometry, and is the readiness test.
    `MODEL_ID` (`0x800005`, `{u32 offset, u32 len}` into a 12-byte record) answers
-   `{u32 family, u32 model, u32}`: family 1 is the Clarett line, 2 the Red range, and the model word
-   differs on every model read. It is the first command the vendor driver sends. Probe then asks
+   `{u32 family, u32 model, u32}`: family 1 is the Clarett line, 2 the Red range, 3 RedNet
+   (expected, not read from a unit), and the model word differs on every
+   model read. It is the first command the vendor driver sends. Probe then asks
    `STREAM_INFO` bands 1 and 2 (double and quad speed) for the capture width S/MUX leaves; see
    Sample rates below.
 4. **Give up.** A unit that has not answered within those 10 s fails the probe with a
@@ -149,14 +150,13 @@ sizes the rings, descriptors, fragment strides, the engine's arm registers and t
 width at each speed; the clock sources; and whether there is MIDI
 (`MIDI_INFO`, `0x008000`, the info query of FCP category 8, returns two u16 MIDI port counts: 1 and 1
 on every Clarett, 0 on the Red 8Line; the rawmidi is created if either is non-zero). The driver
-keeps one entry per **family** (`struct clarett_family`: Clarett, Red, and neither): what every model
+keeps one entry per **family** (`struct clarett_family`: Clarett, Red, RedNet, and none of them): what every model
 of the family shares — the notification word, the front-panel firmware word — and the fallbacks for a device that does not answer
 (its MIDI and its clock sources). The family comes from `MODEL_ID`'s family word, or from register
 `0x000` if the unit does not answer `MODEL_ID`. Probe fails with `-ENODEV` only if the device never
 answers, or reports a width outside 1-128.
 
-The **name** comes from `MODEL_ID` through a list of the IDs read from units
-(`clarett_model_names[]`); a model not listed is named by its family ("Red", say) and logs its
+The **name** comes from `MODEL_ID` through a list of IDs (`clarett_model_names[]`); a model not listed is named by its family ("Red", say) and logs its
 `MODEL_ID` at info level, to be added:
 
 | Model | `MODEL_ID` |
@@ -165,7 +165,14 @@ The **name** comes from `MODEL_ID` through a list of the IDs read from units
 | Clarett 8PreX | 1, 2 |
 | Clarett 4Pre | 1, 3 |
 | Clarett 2Pre | 1, 4 |
+| Red 8Pre | 2, 1 (expected) |
+| Red 4Pre | 2, 3 (expected) |
+| Red 16Line | 2, 5 (expected) |
 | Red 8Line | 2, 6 |
+
+The three marked *expected* have not been read from a unit; the rest have. RedNet (family 3) has no
+model entries: any such unit is named "RedNet". That is naming only. The driver claims no PCI id
+but `1cb5:0002`, and no RedNet unit has been tried.
 
 The name is the card's shortname (`api.alsa.card.name`), and ALSA derives the card ID from it
 (`C8PreX`, `R8Line`), which is what saved states and user configurations know a card by, so it must

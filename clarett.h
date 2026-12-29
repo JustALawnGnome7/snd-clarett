@@ -446,8 +446,9 @@ struct snd_rawmidi_substream;
 /*
  * MODEL_ID {u32 offset, u32 len} reads a 12-byte identity record
  * {u32 family, u32 model, u32 (undecoded, 0 on the Claretts read)}; a range
- * past byte 12 is refused. Family 1 is the Clarett line, 2 the Red range, and
- * the model word differs on every model read (clarett_model_names[]).
+ * past byte 12 is refused. Family 1 is the Clarett line, 2 the Red range, 3
+ * RedNet (expected, not read from a unit), and the model word differs on every
+ * model read (clarett_model_names[]).
  * The vendor driver asks it ({0, 8}) before anything
  * else; probe asks it straight after STREAM_INFO. Thunderbolt firmware only:
  * a USB Clarett refuses it.
@@ -455,6 +456,7 @@ struct snd_rawmidi_substream;
 #define FCP_MODEL_ID             0x800005
 #define MODEL_ID_FAMILY_CLARETT  1
 #define MODEL_ID_FAMILY_RED      2
+#define MODEL_ID_FAMILY_REDNET   3
 
 /*
  * CLOCK_LIST -> {u16 clock value, u16 name id} per selectable clock source, in

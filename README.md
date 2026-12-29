@@ -5,8 +5,8 @@
 Out-of-tree ALSA driver for Focusrite's Thunderbolt audio interfaces — the **Clarett** and
 **Red** ranges — as a single module, with the model detected at probe. Supported today: the
 **Clarett 2Pre**, **4Pre**, **8Pre** and **8PreX**, and the **Red 8Line**, all at 44.1-192 kHz.
-The **Red 16Line**, **4Pre** and **8Pre** have model entries and device maps built from their
-descriptors, but have not yet been tested on hardware; if you have one,
+The **Red 16Line**, **4Pre** and **8Pre** have names and device maps, built from their
+descriptors and expected model IDs, but have not yet been tested on hardware; if you have one,
 [TESTING-RED.md](TESTING-RED.md) lists the checks to run and what to report.
 
 **Status: working.** Mixer control plane (through `fcp-server`), PCM capture and playback
@@ -193,8 +193,8 @@ in `/sys/bus/pci/devices/<bdf>/serial`.
 
 There is deliberately no way to override detection. The stream is sized from the channel counts
 the device reports, not from the model, so a unit the driver does not recognise still records and
-plays at its full width: it attaches with its product family's defaults (`Clarett` or `Red` as the
-card name, no model-specific controls) and says in the kernel log that it needs adding.
+plays at its full width: it attaches with its product family's defaults (`Clarett`, `Red` or
+`RedNet` as the card name, no model-specific controls) and says in the kernel log that it needs adding.
 
 ### PCM (recording and playback)
 

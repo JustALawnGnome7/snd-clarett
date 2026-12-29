@@ -30,7 +30,7 @@ static const struct clarett_clock_src red_clock_srcs[] = {
 	{ "Loop Sync", CLARETT_CLOCK_LOOPSYNC },
 };
 
-/* Neither family: Internal clock only, the wildcard relay. */
+/* RedNet or no known family: Internal clock only, the wildcard relay. */
 static const struct clarett_clock_src internal_only[] = {
 	{ "Internal", CLARETT_CLOCK_INTERNAL },
 };
@@ -51,6 +51,13 @@ static const struct clarett_family clarett_family_red = {
 	.n_clock_srcs = ARRAY_SIZE(red_clock_srcs),
 };
 
+/* No RedNet unit has been tried: a name only, no per-model entries. */
+static const struct clarett_family clarett_family_rednet = {
+	.name = "RedNet",
+	.clock_srcs = internal_only,
+	.n_clock_srcs = ARRAY_SIZE(internal_only),
+};
+
 static const struct clarett_family clarett_family_unknown = {
 	.name = "Thunderbolt Audio",
 	.clock_srcs = internal_only,
@@ -58,13 +65,13 @@ static const struct clarett_family clarett_family_unknown = {
 };
 
 /*
- * The model names, by the MODEL_ID {family, model} read from each unit. Only
- * IDs read from a unit go here: a model not listed (the Red 16Line, 4Pre and
- * 8Pre have not been read) is named by its family. The card ID ALSA derives
- * from the name (C8PreX, R8Line) is what users and saved states know a card
- * by, so keep the names stable. udev/79-clarett-naming.rules names the models
- * for udev and PipeWire from the same IDs; a new model needs its line there
- * too.
+ * The model names, by the unit's MODEL_ID {family, model}. The IDs of the
+ * Red 8Pre, 4Pre and 16Line are expected values, not yet read from a unit; the
+ * others have been. A model not listed is named by its family. The card ID ALSA
+ * derives from the name (C8PreX, R8Line) is what users and saved states know a
+ * card by, so keep the names stable. udev/79-clarett-naming.rules names the
+ * models for udev and PipeWire from the same IDs; a new model needs its line
+ * there too.
  */
 static const struct {
 	u8 family;
@@ -75,6 +82,9 @@ static const struct {
 	{ MODEL_ID_FAMILY_CLARETT, 2, "Clarett 8PreX" },
 	{ MODEL_ID_FAMILY_CLARETT, 3, "Clarett 4Pre" },
 	{ MODEL_ID_FAMILY_CLARETT, 4, "Clarett 2Pre" },
+	{ MODEL_ID_FAMILY_RED,     1, "Red 8Pre" },
+	{ MODEL_ID_FAMILY_RED,     3, "Red 4Pre" },
+	{ MODEL_ID_FAMILY_RED,     5, "Red 16Line" },
 	{ MODEL_ID_FAMILY_RED,     6, "Red 8Line" },
 };
 
@@ -199,6 +209,8 @@ static const struct clarett_family *clarett_family_of(struct clarett *c)
 		return &clarett_family_clarett;
 	if (family == MODEL_ID_FAMILY_RED)
 		return &clarett_family_red;
+	if (family == MODEL_ID_FAMILY_REDNET)
+		return &clarett_family_rednet;
 	return &clarett_family_unknown;
 }
 

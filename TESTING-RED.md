@@ -18,24 +18,23 @@ The 16Line and 8Pre are the 8Line with eight more line inputs and outputs. The 8
 suggest most of this will simply work. These are the parts that are unknown or could be wrong:
 
 - **The model ID.** Each unit reports a `MODEL_ID`, which names the model for the driver, for the
-  system and for `fcp-server`'s choice of maps. Yours has not been read yet, so until it is added
-  the driver names your unit just "Red", and `fcp-server` does not know which maps to use (step 5
-  below tells it by hand). **The ID is the most useful thing you can send** (check 1).
+  system and for `fcp-server`'s choice of maps. The IDs listed for these three models are expected
+  values that no unit has confirmed. If yours reports a different one, it is named "Red" or as the
+  wrong model, and gets no maps or the wrong ones. **The ID is the most useful thing you can send**
+  (check 1).
 - **The meter layout.** Which meter belongs to which router destination is predicted, not
   measured (check 5).
 - **What the 8Line does not have:** line inputs and outputs 9-16 (16Line, 8Pre), and preamps
   beyond inputs 1-2 (4Pre, 8Pre).
 
 Some commands below contain a word in angle brackets, such as `<stem>`. Type the value for your
-model in its place, without the brackets; each command says what to use. Your model's map stem:
+model in its place, without the brackets; each command says what to use. The values for your model:
 
-| Model | Map stem (`<stem>`) |
-|---|---|
-| Red 16Line | `red-16line` |
-| Red 4Pre | `red-4pre` |
-| Red 8Pre | `red-8pre` |
-
-Until your model's ID is added, every one of these shows as **Red**, with the card ID **Red**.
+| Model | Expected model ID | Card ID (`<card ID>`) | Map stem (`<stem>`) |
+|---|---|---|---|
+| Red 16Line | `0002:0005` | `R16Line` | `red-16line` |
+| Red 4Pre | `0002:0003` | `R4Pre` | `red-4pre` |
+| Red 8Pre | `0002:0001` | `R8Pre` | `red-8pre` |
 
 ## 1. Install
 
@@ -81,26 +80,27 @@ The README covers each step in more detail.
    cd alsa-scarlett-gui/src && make -j$(nproc) && sudo make install
    ```
 
-5. **Tell `fcp-server` which maps your unit uses.** Find your unit's card number (the number at
-   the start of its line in `cat /proc/asound/cards`) and its model ID, which the driver publishes
-   (for card 3):
+5. **Check the model ID.** Find your unit's card number (the number at the start of its line in
+   `cat /proc/asound/cards`), then read the ID, which the driver publishes (for card 3):
 
    ```sh
    alsactl info 3 | grep components
    # components: FCP0002:000x
    ```
 
-   Open `/usr/local/share/fcp-server/fcp-models.json` as root and add a line for that ID to
-   `"models"`, with your model's map stem from the table at the top, for example on an 8Pre whose
-   ID is `0002:0009`:
+   **If it matches the table at the top, there is nothing to do.** If it does not, stop
+   `fcp-server` before changing any control, because it may have loaded another model's maps:
+   `sudo systemctl stop fcp-server@3`. Then open `/usr/local/share/fcp-server/fcp-models.json` as
+   root and give that ID your model's map stem in `"models"`, changing its line if it has one or
+   adding it if not. For example, on an 8Pre whose ID is `0002:0009`:
 
    ```
        "0002:0006": "red-8line",
        "0002:0009": "red-8pre"
    ```
 
-   (mind the comma after the line before it), then restart it: `sudo systemctl restart
-   fcp-server@3`. A later `make install` of `fcp-support` overwrites the file, so add the line
+   (mind the comma after the line before it), then start it: `sudo systemctl start
+   fcp-server@3`. A later `make install` of `fcp-support` overwrites the file, so make the change
    again if you reinstall.
 
 If a step fails, stop and report it with the error output.
@@ -117,30 +117,30 @@ sudo dmesg | grep snd_clarett
 cat /proc/asound/cards
 ```
 
-**Expect** two lines like these, for an 8Pre:
+**Expect** a line like this, naming **your** model, here an 8Pre:
 
 ```
-snd_clarett ...: unlisted model (MODEL_ID {2, 9}, playback=64 capture=64, 0x000 = 0x........): named Red
-snd_clarett ...: Red: App ..., FPGA ..., Front ...; FCP hwdep, PCM 64/64ch
+snd_clarett ...: Red 8Pre: App ..., FPGA ..., Front ...; FCP hwdep, PCM 64/64ch
 ```
 
-(`playback=64 capture=60` and `PCM 64/60ch` on a 4Pre), and in `/proc/asound/cards` a line for a
-card named `Red`.
+(`PCM 64/60ch` on a 4Pre), and in `/proc/asound/cards` a line with the same name and the card ID
+from the table at the top.
 
-**Send the first line exactly as printed**: the two `MODEL_ID` numbers and the `0x000` value are
-what is not yet known for any of these models, and with them your model gets its own name, card
-ID and maps. If you get a `MODEL_ID unanswered` warning instead, or an `outside 1..128` line, send
-that.
+If it names another model, or there is an `unlisted model (MODEL_ID {...} ...): named Red` line, the
+expected ID is wrong: **send every line exactly as printed.** In that case use the card ID your
+system shows in the checks below. If you get a `MODEL_ID unanswered` warning, or an
+`outside 1..128` line, send that.
 
 Note your Red's **card number**: the number at the start of its line in `/proc/asound/cards`
-(for ` 3 [Red ]: Clarett - Red`, it is `3`). In the commands below, type that number where `N`
+(for ` 3 [R8Pre ]: Clarett - Red 8Pre`, it is `3`). In the commands below, type that number where `N`
 appears:
 
 ```sh
 alsactl info N | grep components     # for card 3: alsactl info 3 | grep components
 ```
 
-**Expect** `FCP0002:` followed by four hex digits: the same `MODEL_ID`, as `fcp-server` reads it.
+**Expect** `FCP` followed by the model ID from the table at the top (`FCP0002:0001` on an 8Pre).
+**Send this line even if it matches**: it is what confirms the ID.
 
 ### Check 2: the mixer controls
 
@@ -152,7 +152,8 @@ journalctl -u fcp-server@N | grep -E "Loaded|rror"
 **Expect** the service running, with `Loaded FCP ALSA map from .../fcp-alsa-map-<stem>.json` in
 its log, where `<stem>` is your model's map stem (`fcp-alsa-map-red-8pre.json` on an 8Pre). In the
 two commands above, `N` is the card number again (for card 3: `systemctl status fcp-server@3`).
-A `Model ID ...: not in fcp-models.json` warning means step 5 of the install is missing.
+A `Model ID ...: not in fcp-models.json` warning means your unit's ID is not the expected one: see
+step 5 of the install.
 
 Then open **alsa-scarlett-gui**: the main window should show your unit with its controls,
 including a preamp section for each of inputs 1-2 (16Line), 1-4 (4Pre) or 1-8 (8Pre).
@@ -186,12 +187,13 @@ pactl set-card-profile <card name> off
 # for example: pactl set-card-profile alsa_card.pci-0000_07_00.0 off
 ```
 
-Then record. On a **Red 4Pre** change `-c 64` to `-c 60` (it records 60 channels):
+Then record, with your card ID from the table at the top in place of `<card ID>`. On a
+**Red 4Pre** change `-c 64` to `-c 60` (it records 60 channels):
 
 ```sh
-arecord -D hw:CARD=Red,0 -c 64 -f S32_LE -r 48000 -d 10 /tmp/red-48k.wav
+arecord -D hw:CARD=<card ID>,0 -c 64 -f S32_LE -r 48000 -d 10 /tmp/red-48k.wav
 # on a Red 4Pre:
-#   arecord -D hw:CARD=Red,0 -c 60 -f S32_LE -r 48000 -d 10 /tmp/red-48k.wav
+#   arecord -D hw:CARD=R4Pre,0 -c 60 -f S32_LE -r 48000 -d 10 /tmp/red-48k.wav
 ```
 
 **Expect** it to run for 10 seconds with no errors. Then check that a signal on an input really
@@ -213,7 +215,7 @@ no default routing, so playback is silent until you do), then:
 All three play 64 channels:
 
 ```sh
-speaker-test -D hw:CARD=Red,0 -c 64 -F S32_LE -r 48000 -t sine -s 1
+speaker-test -D hw:CARD=<card ID>,0 -c 64 -F S32_LE -r 48000 -t sine -s 1
 ```
 
 **Expect** a sine tone from the monitor outputs (`-s 1` plays only channel 1, so the left
@@ -271,7 +273,8 @@ Each of these works on the 8Line; just note anything that does not:
 Open an issue on this repository with:
 
 - the model as printed on the unit,
-- the `snd_clarett` lines from `dmesg` (check 1), above all the `MODEL_ID` line,
+- the `snd_clarett` lines from `dmesg` (check 1), and the `components` line, which carries
+  the model ID,
 - **pass/fail for each check**, with what you saw for any failure, and
 - for check 5, **which meter moved**.
 
