@@ -40,7 +40,7 @@
 %global debug_package %{nil}
 
 Name:           %{kmod_name}-kmod
-Version:        0.7.5
+Version:        0.7.6
 Release:        1%{?dist}
 Summary:        Focusrite Clarett/Red (Thunderbolt) ALSA kernel module
 
@@ -123,6 +123,9 @@ done
 %{?akmod_install}
 
 %changelog
+* Thu Dec 31 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.7.6-1
+- Refuse to erase or write a unit's recovery firmware
+
 * Thu Dec 31 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.7.5-1
 - Take MIDI, the clock sources and front-panel events only from what the
   unit reports: no more defaults per product family
