@@ -279,11 +279,14 @@ struct snd_rawmidi_substream;
  * Bits 0 and 1 are the mailbox command phase: bit0 = request accepted (also
  * raised once, with no command in flight, to acknowledge the response-buffer
  * address), bit1 = response DMA landed. The bits above them are device events,
- * and they ARE the notification word: on a Clarett, bit21 = dim/mute and bit22
- * = monitor (the vendor descriptors' notification masks), bit3 = sync state
- * changed. The Red range reuses bits 21-22 with other meanings: its descriptors
- * give one bit per category of control (NOTIFY_EV_RED_*), so what a bit means
- * depends on the family.
+ * and they ARE the notification word (the vendor descriptors' notification
+ * masks). Bit3 = sync state changed; the rest differ between products: on a
+ * Clarett bit21 = dim/mute and bit22 = monitor (the front-panel knob), on a Red
+ * bit21 = preamp gain, bit22 = other input settings, bit23 = outputs and knob
+ * groups, bit24 = unit-wide settings, bit25 and bit26 = stored and live Dante
+ * state, bit30 = temperature (every ~5 s while idle). The driver interprets
+ * none of them: it relays the word, and the device maps' notify-client masks
+ * say which controls each bit concerns.
  *
  * So only the event bits may be relayed as a notification; relaying the phase
  * bits would make every command look like a front-panel change.
@@ -294,44 +297,20 @@ struct snd_rawmidi_substream;
 #define NOTIFY_RESP_LANDED       0x00000002u
 #define NOTIFY_PHASE_MASK        (NOTIFY_REQ_ACCEPTED | NOTIFY_RESP_LANDED)
 #define NOTIFY_EVENT_MASK        (~NOTIFY_PHASE_MASK)
-/* bit3  — sync state changed */
-#define NOTIFY_EV_SYNC           0x00000008u
-/* bit21 — dim/mute */
-#define NOTIFY_EV_DIM_MUTE       0x00200000u
-/* bit22 — monitor (front-panel knob) */
-#define NOTIFY_EV_MONITOR        0x00400000u
-/*
- * The Red range's event bits, from its device descriptors' notification masks;
- * its device maps' notify-client masks are written against these. Temperature
- * fires every ~5 s while idle.
- */
-/* bit21 — preamp gain */
-#define NOTIFY_EV_RED_INPUT_GAIN     0x00200000u
-/* bit22 — the other input settings */
-#define NOTIFY_EV_RED_INPUT_OTHER    0x00400000u
-/* bit23 — output and knob-group gain, mute, dim */
-#define NOTIFY_EV_RED_OUTPUT         0x00800000u
-/* bit24 — unit-wide settings */
-#define NOTIFY_EV_RED_GLOBAL         0x01000000u
-/* bit25 — stored Dante settings */
-#define NOTIFY_EV_RED_DANTE_PERSIST  0x02000000u
-/* bit26 — live Dante state */
-#define NOTIFY_EV_RED_DANTE_VOLATILE 0x04000000u
-/* bit30 — temperature (8Line and 16Line) */
-#define NOTIFY_EV_RED_TEMPERATURE    0x40000000u
 
 /*
  * Unit identity. BAR0 0x010/0x014 and the header at 0x8000 read the same
  * placeholder words on every unit (a "serial" 0x000012345678abcd and two
  * "firmware" words that decode as dates), so the driver takes nothing from
  * them. The real values: the firmware versions are appspace words (App at 8,
- * the FPGA build in the low 16 bits of 12, a Red's front panel at 20), as the
- * device descriptors give them; the serial is the first line of the App_Env
- * flash segment, "SERIAL_NO = <digits>".
+ * the FPGA build in the low 16 bits of 12), as the device descriptors give
+ * them; the serial is the first line of the App_Env flash segment,
+ * "SERIAL_NO = <digits>". A Red's front-panel firmware version is at 20, but
+ * that word means something else on a 2Pre, so the driver leaves it alone: a
+ * unit with a front panel to update has a Front_Upgrade flash segment.
  */
 #define APPSPACE_FW_APP          8
 #define APPSPACE_FW_FPGA         12
-#define APPSPACE_FW_FRONT        20
 /* {} -> {u32 total size, u32 segment count, u8[4]} */
 #define FCP_FLASH_INFO           0x004000
 /* {u32 index} -> {u32 size, u32 flags, char name[16]} */
@@ -370,27 +349,16 @@ struct snd_rawmidi_substream;
 /* SET_CLOCK: payload {u32 sample_rate, u32 clock_source}. */
 #define FCP_SET_CLOCK            0x006003
 /*
- * Clock-source enum values, for the family lists (the fallback when the device
- * does not answer CLOCK_LIST). The 2Pre lists S/PDIF as 4, its optical input,
- * which locks to S/PDIF or ADAT alike; 3, which the other Claretts list, also
- * selects S/PDIF there but is not what the vendor sends. Sync Status tells
- * whether one locked, not the audio: S/PDIF and ADAT arrive on their capture
- * channels whatever the clock source.
+ * Clock-source values. The device lists its own (CLOCK_LIST), so the driver
+ * names only Internal, the same on every unit read. The others seen: ADAT 0,
+ * the second ADAT port 1, Word Clock 2, S/PDIF 3, and on a Red Dante 4 and the
+ * Loop Sync input 5. The 2Pre lists S/PDIF as 4, its optical input, which locks
+ * to S/PDIF or ADAT alike; 3 also selects S/PDIF there but is not what the
+ * vendor sends. Sync Status tells whether a source locked, not the audio:
+ * S/PDIF and ADAT arrive on their capture channels whatever the clock source.
+ * Nor does it show whether a Dante leader is present: a Dante module with none
+ * elects itself and stays locked.
  */
-#define CLARETT_CLOCK_ADAT       0 /* "ADAT 1" on the 8PreX and Red 8Line */
-/* the second ADAT port (ADAT 9-16 In), 8PreX and Red */
-#define CLARETT_CLOCK_ADAT2      1	/* the second ADAT port */
-/* the word clock BNC input, 8PreX and Red */
-#define CLARETT_CLOCK_WORDCLOCK  2
-#define CLARETT_CLOCK_SPDIF      3	/* all models */
-/*
- * Red only (unrelated to the 2Pre's 4): the unit follows its Dante module's
- * clock. Sync Status cannot show whether a Dante leader is present: a module
- * with none elects itself and stays locked.
- */
-#define CLARETT_CLOCK_DANTE      4
-/* Red only: the Pro Tools Loop Sync In BNC, separate from Word Clock In */
-#define CLARETT_CLOCK_LOOPSYNC   5
 #define CLARETT_CLOCK_INTERNAL   24
 #define CLARETT_DEFAULT_RATE     48000
 
@@ -457,6 +425,8 @@ struct snd_rawmidi_substream;
 #define MODEL_ID_FAMILY_CLARETT  1
 #define MODEL_ID_FAMILY_RED      2
 #define MODEL_ID_FAMILY_REDNET   3
+/* the card name for a unit whose family is unread or not listed */
+#define CLARETT_GENERIC_NAME     "Thunderbolt Audio"
 
 /*
  * CLOCK_LIST -> {u16 clock value, u16 name id} per selectable clock source, in
@@ -526,43 +496,11 @@ struct snd_rawmidi_substream;
 /*
  * One selectable clock source: the enum value SET_CLOCK carries, and the label
  * the "Clock Source" ALSA control shows. The device lists its own
- * (CLOCK_LIST); the family's list is the fallback if it does not answer.
+ * (CLOCK_LIST); without an answer only Internal is offered.
  */
 struct clarett_clock_src {
 	const char *name;
 	u8 value;
-};
-
-/*
- * What every model of a family shares, and the driver's fallback for what the
- * device reports itself (its MIDI ports, its clock sources). Everything per
- * model -- the stream geometry, S/MUX widths, clock list --
- * comes from the device; the model's name from its MODEL_ID
- * (clarett_detect_model()).
- */
-struct clarett_family {
-	/* the card name for a model whose MODEL_ID is not in the name list */
-	const char *name;
-	/*
-	 * DIN MIDI jacks. Every Clarett has them; the Red range has none,
-	 * although the Red's register UART answers like a Clarett's. The
-	 * fallback for the device's MIDI_INFO.
-	 */
-	bool has_midi;
-	/*
-	 * The appspace carries a front-panel firmware version
-	 * (APPSPACE_FW_FRONT): the Red range.
-	 */
-	bool fw_front;
-	/*
-	 * The 0x400 event bits are this family's notification word, and its
-	 * device maps' notify-client masks are written against them. Without
-	 * it the relay sends an all-bits wildcard.
-	 */
-	bool notify_word;
-	/* fallback clock sources, Internal first */
-	const struct clarett_clock_src *clock_srcs;
-	u8 n_clock_srcs;
 };
 
 /*
@@ -735,8 +673,6 @@ struct clarett {
 	/* this card's index[]/id[]/enable[] entry (clarett_get_slot()) */
 	int card_slot;
 	void __iomem *bar0;
-	/* the unit's family, selected at probe (clarett_detect_model()) */
-	const struct clarett_family *family;
 	/* the model's name ("Clarett 8PreX"), or the family's; the shortname */
 	const char *name;
 	/*
@@ -916,13 +852,13 @@ struct clarett {
 	u32 cur_rate;
 	/*
 	 * the "Clock Source" control's value, the source SET_CLOCK carries
-	 * (CLARETT_CLOCK_*); Internal at probe, until alsactl restores the
+	 * (from clock_srcs[]); Internal at probe, until alsactl restores the
 	 * saved state
 	 */
 	int clock_src;
 	/*
 	 * the "Clock Source" items: the device's CLOCK_LIST, named from
-	 * PORT_NAME, or the family's list if the device gave none
+	 * PORT_NAME, or Internal alone if the device gave none
 	 * (clarett_read_clock_srcs)
 	 */
 	struct clarett_clock_src clock_srcs[CLARETT_MAX_CLOCK_SRCS];
@@ -946,10 +882,7 @@ struct clarett {
 	 * speed only, 3 = up to 192 kHz): the rates the PCM offers
 	 */
 	u8 speed_bands;
-	/*
-	 * the unit has DIN MIDI: MIDI_INFO's answer, else the model's has_midi
-	 * (clarett_read_midi_ports)
-	 */
+	/* the unit reports MIDI ports (clarett_read_midi_ports) */
 	bool has_midi;
 	/*
 	 * leading bytes of each capture frame the device fills at the
@@ -1487,10 +1420,7 @@ u32 clarett_rl(struct clarett *c, u32 off);
 void clarett_hw_init(struct clarett *c);
 
 /* models.c */
-/* the id_table's placeholder until clarett_detect_model() answers */
-extern const struct clarett_family clarett_family_clarett;
-const struct clarett_family *
-clarett_detect_model(struct clarett *c, bool *collapsed, bool quiet);
+bool clarett_detect_model(struct clarett *c, bool *collapsed, bool quiet);
 void clarett_log_ident(struct clarett *c);
 void clarett_read_rx_live(struct clarett *c);
 void clarett_read_clock_srcs(struct clarett *c);

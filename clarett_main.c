@@ -555,18 +555,13 @@ static void clarett_card_free(struct snd_card *card)
 
 /* The software state probe needs before it touches the device. */
 static void clarett_init_state(struct clarett *c, struct snd_card *card,
-			       struct pci_dev *pci,
-			       const struct pci_device_id *ent)
+			       struct pci_dev *pci)
 {
 	c->card = card;
 	c->pci = pci;
 	c->clock_src = CLARETT_CLOCK_INTERNAL;
-	/*
-	 * The whole line shares the PCI id, so the id_table's family is a
-	 * placeholder until clarett_identify(). Size nothing from it before.
-	 */
-	c->family = (const struct clarett_family *)ent->driver_data;
-	c->name = c->family->name;
+	/* until clarett_identify(): the whole line shares one PCI id */
+	c->name = CLARETT_GENERIC_NAME;
 	mutex_init(&c->mbox_lock);
 	mutex_init(&c->hwdep_lock);
 	mutex_init(&c->pcm_lock);
@@ -637,7 +632,7 @@ static int clarett_identify(struct clarett *c)
 {
 	struct pci_dev *pci = c->pci;
 	bool collapsed = false;
-	const struct clarett_family *det;
+	bool det;
 	unsigned long deadline =
 		jiffies + msecs_to_jiffies(CLARETT_READY_TIMEOUT_MS);
 	int tries = 0;
@@ -686,7 +681,6 @@ static int clarett_identify(struct clarett *c)
 			"unusable stream geometry — refusing to register; see the values logged above.\n");
 		return -ENODEV;
 	}
-	c->family = det;
 	clarett_log_ident(c);
 	clarett_read_rx_live(c);
 	clarett_read_clock_srcs(c);
@@ -894,12 +888,6 @@ static void clarett_log_summary(struct clarett *c, int seeded, bool pcm_ok)
 		scnprintf(fw, sizeof(fw), "App %u, FPGA %u",
 			  clarett_get_le32(s + APPSPACE_FW_APP),
 			  clarett_get_le32(s + APPSPACE_FW_FPGA) & 0xffff);
-		if (c->family->fw_front) {
-			size_t len = strlen(fw);
-
-			scnprintf(fw + len, sizeof(fw) - len, ", Front %u",
-				  clarett_get_le32(s + APPSPACE_FW_FRONT));
-		}
 		dev_info(&pci->dev, "%s: %s; %s\n", c->name, fw, feat);
 	} else {
 		dev_info(&pci->dev, "%s: %s\n", c->name, feat);
@@ -931,7 +919,7 @@ static int clarett_probe(struct pci_dev *pci, const struct pci_device_id *ent)
 	c = card->private_data;
 	/* released by clarett_card_free(), from here on the only free path */
 	c->card_slot = slot;
-	clarett_init_state(c, card, pci, ent);
+	clarett_init_state(c, card, pci);
 
 	err = clarett_map_device(c);
 	if (err)
@@ -1037,8 +1025,7 @@ static void clarett_shutdown(struct pci_dev *pci)
 }
 
 static const struct pci_device_id clarett_ids[] = {
-	{ PCI_DEVICE(PCI_VENDOR_FOCUSRITE, PCI_DEVICE_CLARETT),
-	  .driver_data = (kernel_ulong_t)&clarett_family_clarett },
+	{ PCI_DEVICE(PCI_VENDOR_FOCUSRITE, PCI_DEVICE_CLARETT) },
 	{ }
 };
 MODULE_DEVICE_TABLE(pci, clarett_ids);

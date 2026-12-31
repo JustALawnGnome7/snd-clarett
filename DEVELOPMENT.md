@@ -17,7 +17,7 @@ MIDI, the sample clock (the `Clock Source` control), and model detection.
 | File | Role |
 |---|---|
 | `clarett_main.c` | PCI probe and removal, the attach sequence, IRQs, the serial sysfs file |
-| `clarett_models.c` | The family defaults, the model names and identification |
+| `clarett_models.c` | The model names and identification |
 | `clarett_engine.c` | The data-plane engine (arm/run/stop), the stream's IRQ thread and backstop |
 | `clarett_pm.c` | System sleep (suspend/resume) |
 | `clarett_mailbox.c` | FCP command transport over BAR0 |
@@ -70,9 +70,9 @@ bits pending". MSI is required: probe fails if the vectors cannot be allocated o
   The relay passes them to `fcp-server`, which re-reads the controls whose `notify-client` mask
   matches (`0x600000` in the Clarett maps). An idle Clarett raises none. The Red range uses one bit
   per category of control, from its descriptors: bit 21 preamp gain, bit 22 other input settings,
-  bit 23 outputs and knob groups, bit 24 unit-wide settings, bits 25-26 Dante, bit 30 temperature
-  (`NOTIFY_EV_RED_*`), and its maps' masks are written against those. A family without
-  `clarett_family.notify_word` gets an all-categories wildcard (`~0`) instead. **Driver and maps
+  bit 23 outputs and knob groups, bit 24 unit-wide settings, bits 25-26 Dante, bit 30 temperature,
+  and its maps' masks are written against those. The driver interprets none of them: it relays the
+  word from every unit, and only the maps say what a bit concerns. **Driver and maps
   move together:** a map whose masks predate the event bits (the Clarett's `1`, the Red's `1`)
   matches nothing this driver relays, so front-panel changes silently stop reaching the GUI; a new
   map under an older, wildcard-relaying driver still works. Wakes are **rate-limited** to one per 50 ms — deliberately
@@ -144,20 +144,18 @@ Probe sequence:
    message to power-cycle it. The budget is kept short because a removal of the device (the user
    power-cycling it) waits for its probe to finish.
 
-**The device describes itself; the driver keeps only family defaults.** There is no override.
-Everything per model comes from the device: the stream geometry (`playback_ch`/`capture_ch`), which
-sizes the rings, descriptors, fragment strides, the engine's arm registers and the PCM; the capture
-width at each speed; the clock sources; and whether there is MIDI
+**The device describes itself; the driver keeps nothing per model or per family but names.** There
+is no override. Everything else comes from the device: the stream geometry
+(`playback_ch`/`capture_ch`), which sizes the rings, descriptors, fragment strides, the engine's arm
+registers and the PCM; the capture width at each speed; the clock sources; and whether there is MIDI
 (`MIDI_INFO`, `0x008000`, the info query of FCP category 8, returns two u16 MIDI port counts: 1 and 1
-on every Clarett, 0 on the Red 8Line; the rawmidi is created if either is non-zero). The driver
-keeps one entry per **family** (`struct clarett_family`: Clarett, Red, RedNet, and none of them): what every model
-of the family shares — the notification word, the front-panel firmware word — and the fallbacks for a device that does not answer
-(its MIDI and its clock sources). The family comes from `MODEL_ID`'s family word, or from register
-`0x000` if the unit does not answer `MODEL_ID`. Probe fails with `-ENODEV` only if the device never
-answers, or reports a width outside 1-128.
+on every Clarett, 0 on the Red 8Line; the rawmidi is created only if either is non-zero). A unit
+that does not answer gets the least: no MIDI, the Internal clock alone, each with a warning. Probe
+fails with `-ENODEV` only if the device never answers, or reports a width outside 1-128.
 
-The **name** comes from `MODEL_ID` through a list of IDs (`clarett_model_names[]`); a model not listed is named by its family ("Red", say) and logs its
-`MODEL_ID` at info level, to be added:
+The **name** comes from `MODEL_ID` through a list of IDs (`clarett_model_names[]`); a model not listed is named by its
+family ("Red", say) and logs its `MODEL_ID` at info level, to be added; a unit that does not answer
+`MODEL_ID` is "Thunderbolt Audio":
 
 | Model | `MODEL_ID` |
 |---|---|
@@ -277,8 +275,8 @@ without it, so the driver does not send it. Credit: Geoffrey D. Bennett establis
 - **Clock source** is the `Clock Source` ALSA control, one per card; alsactl's saved state keeps it
   across reloads and re-attaches. Its items come from the device, as the vendor driver's do:
   `0x006000` lists each source's `SET_CLOCK` value and name id, and `0x005000` gives the name (the
-  2Pre lists Internal 24, S/PDIF 4, ADAT 0; the other Claretts' S/PDIF is 3). The family's list is
-  the fallback if the device does not answer. It is sent with the sample rate in `SET_CLOCK` at every arm, and
+  2Pre lists Internal 24, S/PDIF 4, ADAT 0; the other Claretts' S/PDIF is 3). Only Internal is
+  offered if the device does not answer. The source is sent with the sample rate in `SET_CLOCK` at every arm, and
   a change to the control is sent at once at the current rate, streaming or not. `Sync Status` (from `fcp-server`)
   shows the lock.
 - **There is no default route**: playback is silent until a PCM source is wired to an output in the
@@ -349,8 +347,8 @@ A healthy load prints **one** line and then stays quiet, including while streami
 snd_clarett 0000:0a:00.0: Clarett 2Pre: App 1016, FPGA 1021; FCP hwdep, PCM 4/14ch, MIDI
 ```
 
-The versions are the unit's firmware: App, FPGA, and on a Red the front panel (`Front`). They are
-appspace words (App at 8, the FPGA build in the low 16 bits of 12, Front at 20), read from the shadow
+The versions are the unit's firmware: App and FPGA. They are
+appspace words (App at 8, the FPGA build in the low 16 bits of 12), read from the shadow
 probe seeds, and match the versions the device descriptors name. The BAR0 words at `0x010`/`0x014` and
 `0x8000` look like a serial and firmware ids but read the same placeholders on every unit, so the
 driver ignores them. **The unit's serial** is the first line of the flash `App_Env` segment

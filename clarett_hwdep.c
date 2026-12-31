@@ -607,9 +607,8 @@ static int clarett_hwdep_ioctl(struct snd_hwdep *hw, struct file *file,
  * Relay a device notification to a waiting fcp-server. Its read() returns a u32
  * bitmask, and it re-reads every control whose devmap "notify-client" mask
  * intersects it. The USB device delivers that bitmask in its interrupt message;
- * this one carries it in the event bits of 0x400 (ev, phase bits removed), so a
- * family whose maps are written against them (clarett_family.notify_word) gets
- * them as is, and any other an all-categories wildcard (~0).
+ * this one carries it in the event bits of 0x400 (ev), relayed as they are: what
+ * a bit means differs between products, and only the device maps know it.
  */
 /*
  * Coalesced wake: fires CLARETT_NOTIFY_MS after the FIRST notification of a
@@ -637,13 +636,9 @@ void clarett_hwdep_notify(struct clarett *c, u32 ev)
 	 */
 	if (!c->hwdep_ready)
 		return;
-	if (c->family->notify_word) {
-		ev &= NOTIFY_EVENT_MASK;
-		if (!ev)
-			return;
-	} else {
-		ev = ~0u;
-	}
+	ev &= NOTIFY_EVENT_MASK;
+	if (!ev)
+		return;
 	atomic_or(ev, &c->hwdep_notify_event);
 	schedule_delayed_work(&c->hwdep_notify_dwork,
 			      msecs_to_jiffies(CLARETT_NOTIFY_MS));

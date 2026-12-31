@@ -1,77 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Focusrite Clarett/Red (Thunderbolt) ALSA driver — the families, the model
- * names and identification.
+ * Focusrite Clarett/Red (Thunderbolt) ALSA driver — the model names and
+ * identification.
  */
 #include <linux/pci.h>
 #include <linux/slab.h>
 #include "clarett.h"
 
-/* --- families -------------------------------------------------------- */
-
 /*
- * Fallback clock sources for the "Clock Source" control, Internal first, when
- * the device does not list its own (CLOCK_LIST). Values are the SET_CLOCK
- * enums (clarett.h).
- */
-static const struct clarett_clock_src clarett_clock_srcs[] = {
-	{ "Internal", CLARETT_CLOCK_INTERNAL },
-	{ "S/PDIF",   CLARETT_CLOCK_SPDIF },
-	{ "ADAT",     CLARETT_CLOCK_ADAT },
-};
-
-static const struct clarett_clock_src red_clock_srcs[] = {
-	{ "Internal",  CLARETT_CLOCK_INTERNAL },
-	{ "Wordclock", CLARETT_CLOCK_WORDCLOCK },
-	{ "ADAT 1",    CLARETT_CLOCK_ADAT },
-	{ "ADAT 2",    CLARETT_CLOCK_ADAT2 },
-	{ "S/PDIF",    CLARETT_CLOCK_SPDIF },
-	{ "Dante",     CLARETT_CLOCK_DANTE },
-	{ "Loop Sync", CLARETT_CLOCK_LOOPSYNC },
-};
-
-/* RedNet or no known family: Internal clock only, the wildcard relay. */
-static const struct clarett_clock_src internal_only[] = {
-	{ "Internal", CLARETT_CLOCK_INTERNAL },
-};
-
-const struct clarett_family clarett_family_clarett = {
-	.name = "Clarett",
-	.has_midi = true,
-	.notify_word = true,
-	.clock_srcs = clarett_clock_srcs,
-	.n_clock_srcs = ARRAY_SIZE(clarett_clock_srcs),
-};
-
-static const struct clarett_family clarett_family_red = {
-	.name = "Red",
-	.fw_front = true,
-	.notify_word = true,
-	.clock_srcs = red_clock_srcs,
-	.n_clock_srcs = ARRAY_SIZE(red_clock_srcs),
-};
-
-/* No RedNet unit has been tried: a name only, no per-model entries. */
-static const struct clarett_family clarett_family_rednet = {
-	.name = "RedNet",
-	.clock_srcs = internal_only,
-	.n_clock_srcs = ARRAY_SIZE(internal_only),
-};
-
-static const struct clarett_family clarett_family_unknown = {
-	.name = "Thunderbolt Audio",
-	.clock_srcs = internal_only,
-	.n_clock_srcs = ARRAY_SIZE(internal_only),
-};
-
-/*
- * The model names, by the unit's MODEL_ID {family, model}. The IDs of the
- * Red 8Pre, 4Pre and 16Line are expected values, not yet read from a unit; the
- * others have been. A model not listed is named by its family. The card ID ALSA
- * derives from the name (C8PreX, R8Line) is what users and saved states know a
- * card by, so keep the names stable. udev/79-clarett-naming.rules names the
- * models for udev and PipeWire from the same IDs; a new model needs its line
- * there too.
+ * The model names, by the unit's MODEL_ID {family, model}; model 0 names a
+ * family's unlisted models. The name is all the driver takes from MODEL_ID:
+ * every behaviour follows what the device reports. The IDs of the Red 8Pre,
+ * 4Pre and 16Line are expected values, not yet read from a unit; the others
+ * have been. The card ID ALSA derives from the name (C8PreX, R8Line) is what
+ * users and saved states know a card by, so keep the names stable.
+ * udev/79-clarett-naming.rules names the models for udev and PipeWire from the
+ * same IDs; a new model needs its line there too.
  */
 static const struct {
 	u8 family;
@@ -86,6 +30,9 @@ static const struct {
 	{ MODEL_ID_FAMILY_RED,     3, "Red 4Pre" },
 	{ MODEL_ID_FAMILY_RED,     5, "Red 16Line" },
 	{ MODEL_ID_FAMILY_RED,     6, "Red 8Line" },
+	{ MODEL_ID_FAMILY_CLARETT, 0, "Clarett" },
+	{ MODEL_ID_FAMILY_RED,     0, "Red" },
+	{ MODEL_ID_FAMILY_REDNET,  0, "RedNet" },
 };
 
 /*
@@ -93,9 +40,9 @@ static const struct {
  * The whole line shares PCI id 1cb5:0002 and an identical pre-mailbox register
  * surface. STREAM_INFO{band 0} answers {u16 playback_ch, u16 capture_ch}: the
  * readiness test, and the stream geometry the rings and the PCM are sized
- * from. MODEL_ID {family, model} names the model and its family; a unit that
- * does not answer it is placed in its family by the FPGA word (register
- * 0x000). Every per-model layout the driver needs, the device reports.
+ * from. MODEL_ID {family, model} only names the card; a unit that does not
+ * answer it gets a generic name. Every layout the driver needs, the device
+ * reports.
  */
 
 /*
@@ -166,8 +113,7 @@ static int clarett_stream_info(struct clarett *c, u8 band, u16 *playback,
 
 /*
  * MODEL_ID {0, 8}: the device's {family, model} into c->id_family/id_model.
- * Sets c->id_ok only on a full answer; a firmware that refuses the query is
- * placed in its family by register 0x000 instead.
+ * Sets c->id_ok only on a full answer.
  */
 static void clarett_read_model_id(struct clarett *c)
 {
@@ -187,78 +133,59 @@ static void clarett_read_model_id(struct clarett *c)
 	c->id_ok = true;
 }
 
-/* The unit's family: MODEL_ID, else register 0x000. */
-static const struct clarett_family *clarett_family_of(struct clarett *c)
-{
-	u32 family = c->id_family;
-
-	if (!c->id_ok) {
-		/* the FPGA word: 0x0320 Clarett, 0x0420 Red, in bits 31:16 */
-		switch (clarett_rl(c, REG_CAPS) >> 16) {
-		case 0x0320:
-			family = MODEL_ID_FAMILY_CLARETT;
-			break;
-		case 0x0420:
-			family = MODEL_ID_FAMILY_RED;
-			break;
-		default:
-			family = 0;
-		}
-	}
-	if (family == MODEL_ID_FAMILY_CLARETT)
-		return &clarett_family_clarett;
-	if (family == MODEL_ID_FAMILY_RED)
-		return &clarett_family_red;
-	if (family == MODEL_ID_FAMILY_REDNET)
-		return &clarett_family_rednet;
-	return &clarett_family_unknown;
-}
-
-/* The name clarett_model_names[] gives the unit's MODEL_ID, or NULL. */
-static const char *clarett_model_name(struct clarett *c)
+/* The name clarett_model_names[] gives {family, model}, or NULL. */
+static const char *clarett_find_name(u32 family, u32 model)
 {
 	int i;
 
-	for (i = 0; c->id_ok && i < ARRAY_SIZE(clarett_model_names); i++)
-		if (clarett_model_names[i].family == c->id_family &&
-		    clarett_model_names[i].model == c->id_model)
+	for (i = 0; i < ARRAY_SIZE(clarett_model_names); i++)
+		if (clarett_model_names[i].family == family &&
+		    clarett_model_names[i].model == model)
 			return clarett_model_names[i].name;
 	return NULL;
+}
+
+/* The unit's own name, or NULL if its model is unread or not listed. */
+static const char *clarett_model_name(struct clarett *c)
+{
+	if (!c->id_ok || !c->id_model)
+		return NULL;
+	return clarett_find_name(c->id_family, c->id_model);
 }
 
 /*
  * Ask the device who it is: STREAM_INFO{band 0}, which also sets the stream
  * geometry (c->playback_ch, c->capture_ch), then MODEL_ID, which sets c->name.
- * Returns the unit's family. Returns NULL only when the device gave no usable
- * geometry, which is fatal to probe; *collapsed says why: true = the read
- * failed or was refused (usually "not ready yet, retry"), false = a width
- * outside 1..CLARETT_MAX_STREAM_CHANS.
+ * Returns false only when the device gave no usable geometry, which is fatal to
+ * probe; *collapsed says why: true = the read failed or was refused (usually
+ * "not ready yet, retry"), false = a width outside 1..CLARETT_MAX_STREAM_CHANS.
  */
-const struct clarett_family *
-clarett_detect_model(struct clarett *c, bool *collapsed, bool quiet)
+bool clarett_detect_model(struct clarett *c, bool *collapsed, bool quiet)
 {
-	const struct clarett_family *f;
+	const char *name;
 	u16 pb, cap;
 
 	/* when not quiet, every failure logs the raw response */
 	*collapsed = clarett_stream_info(c, 0, &pb, &cap, quiet) != 0;
 	if (*collapsed)
-		return NULL;
+		return false;
 	if (!pb || !cap || pb > CLARETT_MAX_STREAM_CHANS ||
 	    cap > CLARETT_MAX_STREAM_CHANS) {
 		if (!quiet)
 			dev_warn(&c->pci->dev,
 				 "STREAM_INFO{0}: stream geometry playback=%u capture=%u outside 1..%u\n",
 				 pb, cap, CLARETT_MAX_STREAM_CHANS);
-		return NULL;
+		return false;
 	}
 	c->playback_ch = pb;
 	c->capture_ch = cap;
 
 	clarett_read_model_id(c);
-	f = clarett_family_of(c);
-	c->name = clarett_model_name(c) ?: f->name;
-	return f;
+	name = clarett_model_name(c);
+	if (!name && c->id_ok)
+		name = clarett_find_name(c->id_family, 0);
+	c->name = name ?: CLARETT_GENERIC_NAME;
+	return true;
 }
 
 /*
@@ -352,31 +279,25 @@ static bool clarett_port_name(struct clarett *c, u16 id, char *buf,
 	return i > 0;
 }
 
-/* The family's list as the Clock Source list, when the device gave none. */
-static void clarett_family_clock_srcs(struct clarett *c)
+/* Internal alone, when the device gave no list: its value is the same on all. */
+static void clarett_internal_clock_only(struct clarett *c)
 {
-	const struct clarett_family *f = c->family;
-	unsigned int i;
-
-	c->n_clock_srcs = min_t(unsigned int, f->n_clock_srcs,
-				CLARETT_MAX_CLOCK_SRCS);
-	for (i = 0; i < c->n_clock_srcs; i++)
-		c->clock_srcs[i] = f->clock_srcs[i];
+	c->clock_srcs[0].name = "Internal";
+	c->clock_srcs[0].value = CLARETT_CLOCK_INTERNAL;
+	c->n_clock_srcs = 1;
 }
 
 /*
  * Build the "Clock Source" items from the device: CLOCK_LIST gives each
  * source's SET_CLOCK value and name id, PORT_NAME the name. This is what the
  * vendor driver does, and it is where the 2Pre's S/PDIF value (4, not the
- * other Claretts' 3) comes from. A name the device will not give is taken from
- * the family's list for that value, else made up from the value; a list the
- * device will not give falls back to the family's.
+ * other Claretts' 3) comes from. A name the device will not give is made up
+ * from the value; without a list, only Internal is offered.
  */
 void clarett_read_clock_srcs(struct clarett *c)
 {
-	const struct clarett_family *f = c->family;
 	u8 r[4 * CLARETT_MAX_CLOCK_SRCS];
-	unsigned int i, j, n;
+	unsigned int i, n;
 	u16 size;
 	u32 status;
 
@@ -384,9 +305,8 @@ void clarett_read_clock_srcs(struct clarett *c)
 	if (clarett_fcp_read(c, FCP_CLOCK_LIST, NULL, 0, r, sizeof(r), &size,
 			     &status) || status != FCP_RESP_ERR_OK) {
 		dev_warn(&c->pci->dev,
-			 "CLOCK_LIST unanswered: using the %s family's clock sources\n",
-			 f->name);
-		clarett_family_clock_srcs(c);
+			 "CLOCK_LIST unanswered: offering the Internal clock only\n");
+		clarett_internal_clock_only(c);
 		return;
 	}
 
@@ -402,14 +322,9 @@ void clarett_read_clock_srcs(struct clarett *c)
 			break;
 		if (value > U8_MAX)
 			continue;
-		if (!clarett_port_name(c, id, name, CLARETT_CLOCK_NAME_LEN)) {
+		if (!clarett_port_name(c, id, name, CLARETT_CLOCK_NAME_LEN))
 			snprintf(name, CLARETT_CLOCK_NAME_LEN, "Source %u",
 				 value);
-			for (j = 0; j < f->n_clock_srcs; j++)
-				if (f->clock_srcs[j].value == value)
-					strscpy(name, f->clock_srcs[j].name,
-						CLARETT_CLOCK_NAME_LEN);
-		}
 		src->name = name;
 		src->value = value;
 		c->n_clock_srcs++;
@@ -417,9 +332,8 @@ void clarett_read_clock_srcs(struct clarett *c)
 
 	if (!c->n_clock_srcs) {
 		dev_warn(&c->pci->dev,
-			 "CLOCK_LIST empty: using the %s family's clock sources\n",
-			 f->name);
-		clarett_family_clock_srcs(c);
+			 "CLOCK_LIST empty: offering the Internal clock only\n");
+		clarett_internal_clock_only(c);
 		return;
 	}
 	for (i = 0; i < c->n_clock_srcs; i++)
@@ -428,24 +342,24 @@ void clarett_read_clock_srcs(struct clarett *c)
 }
 
 /*
- * Whether to create the MIDI device: from MIDI_INFO, the device's own count of
- * its MIDI ports (any port at all), else the family's default.
+ * Whether to create the MIDI device: only when MIDI_INFO, the device's own
+ * count of its MIDI ports, reports any. The register UART answers alike on
+ * units with and without MIDI jacks, so nothing else tells.
  */
 void clarett_read_midi_ports(struct clarett *c)
 {
-	const struct clarett_family *f = c->family;
 	u8 r[4];
 	u16 size;
 	u32 status;
 	u16 a, b;
+	int err;
 
-	if (clarett_fcp_read(c, FCP_MIDI_INFO, NULL, 0, r, sizeof(r), &size,
-			     &status) || status != FCP_RESP_ERR_OK ||
-	    size < sizeof(r)) {
+	c->has_midi = false;
+	err = clarett_fcp_read(c, FCP_MIDI_INFO, NULL, 0, r, sizeof(r), &size,
+			       &status);
+	if (err || status != FCP_RESP_ERR_OK || size < sizeof(r)) {
 		dev_warn(&c->pci->dev,
-			 "MIDI_INFO unanswered: using the %s family's default (%s)\n",
-			 f->name, f->has_midi ? "MIDI" : "no MIDI");
-		c->has_midi = f->has_midi;
+			 "MIDI_INFO unanswered (%d): no MIDI device\n", err);
 		return;
 	}
 

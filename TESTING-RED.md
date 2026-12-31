@@ -120,7 +120,7 @@ cat /proc/asound/cards
 **Expect** a line like this, naming **your** model, here an 8Pre:
 
 ```
-snd_clarett ...: Red 8Pre: App ..., FPGA ..., Front ...; FCP hwdep, PCM 64/64ch
+snd_clarett ...: Red 8Pre: App ..., FPGA ...; FCP hwdep, PCM 64/64ch
 ```
 
 (`PCM 64/60ch` on a 4Pre), and in `/proc/asound/cards` a line with the same name and the card ID

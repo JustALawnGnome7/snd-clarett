@@ -31,8 +31,7 @@
  *
  * It is independent of the FCP control session. Every Clarett Thunderbolt model
  * has DIN MIDI; the Red range has none, so the rawmidi is created only for a
- * unit that reports MIDI ports (clarett_read_midi_ports()), or, if it does not
- * answer, whose family has them.
+ * unit that reports MIDI ports (clarett_read_midi_ports()).
  */
 #include <linux/io.h>
 #include <linux/list.h>

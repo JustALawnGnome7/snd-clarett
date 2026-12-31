@@ -188,13 +188,13 @@ logs what it found:
 snd_clarett 0000:0a:00.0: Clarett 2Pre: App 1016, FPGA 1021; FCP hwdep, PCM 4/14ch, MIDI
 ```
 
-`App`/`FPGA` (and `Front` on a Red) are the unit's firmware versions. The serial is not logged; it is
+`App`/`FPGA` are the unit's firmware versions. The serial is not logged; it is
 in `/sys/bus/pci/devices/<bdf>/serial`.
 
 There is deliberately no way to override detection. The stream is sized from the channel counts
 the device reports, not from the model, so a unit the driver does not recognise still records and
-plays at its full width: it attaches with its product family's defaults (`Clarett`, `Red` or
-`RedNet` as the card name, no model-specific controls) and says in the kernel log that it needs adding.
+plays at its full width: it attaches under its product family's name (`Clarett`, `Red`
+or `RedNet`), without a mixer, and says in the kernel log that it needs adding.
 
 ### PCM (recording and playback)
 
