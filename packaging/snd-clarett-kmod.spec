@@ -40,7 +40,7 @@
 %global debug_package %{nil}
 
 Name:           %{kmod_name}-kmod
-Version:        0.7.4
+Version:        0.7.5
 Release:        1%{?dist}
 Summary:        Focusrite Clarett/Red (Thunderbolt) ALSA kernel module
 
@@ -123,6 +123,12 @@ done
 %{?akmod_install}
 
 %changelog
+* Thu Dec 31 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.7.5-1
+- Take MIDI, the clock sources and front-panel events only from what the
+  unit reports: no more defaults per product family
+- Create a MIDI device only on a unit that reports MIDI ports
+- Drop the front-panel firmware version from the kernel log line
+
 * Tue Dec 29 2026 Miles Ramage <miles.ramage@yahoo.com> - 0.7.4-1
 - Name the Red 8Pre, Red 4Pre and Red 16Line by their expected model IDs
   (not yet confirmed on a unit), and name the RedNet family
