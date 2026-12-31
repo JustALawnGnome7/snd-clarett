@@ -55,7 +55,9 @@ bits pending". MSI is required: probe fails if the vectors cannot be allocated o
 `PVERSION`, `CMD`, `INIT`, `SET_METER_MAP`/`SET_METER_LABELS`, and the notification
 `read()`/`poll()` relay:
 
-- `CMD` maps straight onto the mailbox — the FCP wire packet *is* the mailbox packet.
+- `CMD` maps straight onto the mailbox — the FCP wire packet *is* the mailbox packet. A flash erase
+  or write of a recovery image (segment 0 `App_Gold`, segment 2 `FPGA_Gold`) is refused with `EPERM`,
+  as the USB `fcp` driver does for `App_Gold`.
 - `INIT` runs `INIT_1`/`INIT_2` with the opcodes `fcp-server` passes and returns the firmware-info
   block in `step2[]`. `step0` is zero-filled (its USB `STEP0` class request has no mailbox
   equivalent; `fcp-server` ignores it), and `c->seq` is *not* reset — the driver's own commands

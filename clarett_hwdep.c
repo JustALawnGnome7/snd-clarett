@@ -42,6 +42,40 @@ static u16 clarett_hwdep_resp_cap(struct clarett *c)
 }
 
 /*
+ * Refuse to erase or write the recovery firmware, as fcp.c does for the USB
+ * units. These also have a recovery image for the FPGA. The execute flag is
+ * ignored because the mailbox sets it on every command.
+ */
+static int clarett_hwdep_validate_cmd(u32 opcode, const void *data, u16 size)
+{
+	const __le32 *req = data;
+	int pad;
+
+	switch (opcode & ~CMD_EXEC_FLAG) {
+	case FCP_FLASH_ERASE:
+		pad = 1;
+		if (size != 8)
+			return -EINVAL;
+		break;
+	case FCP_FLASH_WRITE:
+		pad = 2;
+		if (size < 12)
+			return -EINVAL;
+		break;
+	default:
+		return 0;
+	}
+
+	switch (le32_to_cpu(req[0])) {
+	case FLASH_SEGMENT_APP_GOLD:
+	case FLASH_SEGMENT_FPGA_GOLD:
+		return -EPERM;
+	}
+
+	return req[pad] ? -EINVAL : 0;
+}
+
+/*
  * FCP_IOCTL_CMD: relay one FCP command to the mailbox and return its response
  * payload.
  */
@@ -56,11 +90,6 @@ static int clarett_hwdep_cmd(struct clarett *c, struct fcp_cmd __user *arg)
 		return -EFAULT;
 	if (cmd.req_size > CLARETT_MBOX_DATA_MAX || cmd.resp_size > resp_cap)
 		return -EINVAL;
-
-	/*
-	 * TODO: validate opcode (fcp.c refuses flash erase/write of the golden
-	 * firmware segment).
-	 */
 
 	buf_size = max(cmd.req_size, cmd.resp_size);
 	if (buf_size) {
@@ -77,6 +106,10 @@ static int clarett_hwdep_cmd(struct clarett *c, struct fcp_cmd __user *arg)
 		err = -EFAULT;
 		goto out;
 	}
+
+	err = clarett_hwdep_validate_cmd(cmd.opcode, data, cmd.req_size);
+	if (err)
+		goto out;
 
 	err = clarett_fcp_cmd(c, cmd.opcode, data, cmd.req_size, data,
 			      cmd.resp_size);

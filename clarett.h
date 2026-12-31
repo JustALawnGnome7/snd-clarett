@@ -315,8 +315,15 @@ struct snd_rawmidi_substream;
 #define FCP_FLASH_INFO           0x004000
 /* {u32 index} -> {u32 size, u32 flags, char name[16]} */
 #define FCP_FLASH_SEGMENT_INFO   0x004001
+/* {u32 segment, u32 pad}; the driver never sends it */
+#define FCP_FLASH_ERASE          0x004002
+/* {u32 segment, u32 offset, u32 pad, data}; the driver never sends it */
+#define FCP_FLASH_WRITE          0x004004
 /* {u32 segment, u32 offset, u32 len} -> len bytes */
 #define FCP_FLASH_READ           0x004005
+/* The recovery images, the same segments on every unit read */
+#define FLASH_SEGMENT_APP_GOLD   0
+#define FLASH_SEGMENT_FPGA_GOLD  2
 #define CLARETT_SERIAL_LEN       16
 
 /* FCP "big" opcodes (low bits of cmd); == scarlett2 USB values */
